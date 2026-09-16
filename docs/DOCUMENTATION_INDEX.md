@@ -2,7 +2,7 @@
 
 **Project:** XTracker Polymarket API Analysis  
 **Date:** 2025-11-28  
-**Location:** `C:\kod\xt\`
+**Paths:** Relative to the repository root.
 
 ---
 
@@ -98,7 +98,7 @@ All documentation files have been recreated and are ready for use.
 
 ### Location
 
-`C:\kod\xt\downloads\polymarket_tests\`
+`downloads/polymarket_tests/`
 
 ### File Types (32 files total)
 
@@ -154,23 +154,23 @@ test8_both_dates_20251112_to_20251119_20251128_120819.csv [282 rows] ⭐
 
 ```powershell
 # See all CSV files
-Get-ChildItem C:\kod\xt\downloads\polymarket_tests\*.csv
+Get-ChildItem downloads/polymarket_tests/*.csv
 
 # Count rows in a CSV
-(Get-Content C:\kod\xt\downloads\polymarket_tests\test4_only_startdate_20251112_20251128_120816.csv).Count
+(Get-Content downloads/polymarket_tests/test4_only_startdate_20251112_20251128_120816.csv).Count
 ```
 
 ### Read Documentation
 
 ```powershell
 # Quick reference
-code C:\kod\xt\QUICK_REFERENCE.md
+code docs/QUICK_REFERENCE.md
 
 # ID differences explanation
-code C:\kod\xt\WHY_DIFFERENT_IDS_QUICK.md
+code docs/WHY_DIFFERENT_IDS_QUICK.md
 
 # Complete analysis
-code C:\kod\xt\FINAL_TEST_RESULTS_8_CASES.md
+code docs/FINAL_TEST_RESULTS_8_CASES.md
 ```
 
 ### Analyze Data
@@ -179,7 +179,7 @@ code C:\kod\xt\FINAL_TEST_RESULTS_8_CASES.md
 import pandas as pd
 
 # Load API CSV
-df = pd.read_csv('/downloads/polymarket_tests/test1_no_query_parameters_20251128_120813.csv')
+df = pd.read_csv('downloads/polymarket_tests/test1_no_query_parameters_20251128_120813.csv')
 
 # Show basic info
 print(f"Total rows: {len(df)}")
@@ -216,18 +216,18 @@ print(f"Columns: {df.columns.tolist()}")
 
 ### Location
 
-`C:\kod\xt\test_comprehensive_dates.py`
+`tests_db/test_comprehensive_dates.py`
 
 ### Run Tests Again
 
 ```powershell
-cd C:\kod\xt
-python test_comprehensive_dates.py
+# Run from the repository root
+python tests_db/test_comprehensive_dates.py
 ```
 
 ### Modify Tests
 
-Edit `test_comprehensive_dates.py` to:
+Edit `tests_db/test_comprehensive_dates.py` to:
 
 - Change date ranges
 - Add new test cases
@@ -240,7 +240,7 @@ Edit `test_comprehensive_dates.py` to:
 
 ### Related Files
 
-- `test_comprehensive_dates.py` - Test script
+- `tests_db/test_comprehensive_dates.py` - Test script
 - `main.py` - MCP server with existing API integration
 - `src/download.py` - Current xtracker.io implementation
 - `src/sanitize.py` - CSV processing logic
@@ -268,13 +268,13 @@ If documents appear empty:
 
 1. Check file encoding (should be UTF-8)
 2. Try opening with different editors
-3. Files are in `C:\kod\xt\`
+3. Documentation files are in `docs/`
 4. Re-run test script to regenerate data
 
 If you need to regenerate documentation:
 
 1. Delete empty `.md` files
-2. Run test script: `python test_comprehensive_dates.py`
+2. Run test script: `python tests_db/test_comprehensive_dates.py`
 3. Documentation will be auto-created
 
 ---

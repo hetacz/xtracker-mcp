@@ -1,8 +1,8 @@
 # Final Test Results - 8 Test Cases with 3 Start Dates
 
 **Test Date:** 2025-11-28 12:08  
-**Script:** `test_comprehensive_dates.py`  
-**Output Directory:** `C:\kod\xt\downloads\polymarket_tests\`
+**Script:** `tests_db/test_comprehensive_dates.py`  
+**Output Directory:** `downloads/polymarket_tests/`
 
 ---
 
@@ -97,7 +97,7 @@ items (282) because **both** date parameters are respected!
 
 ## CSV Files Created
 
-All files saved to: `C:\kod\xt\downloads\polymarket_tests\`
+All files saved to: `downloads/polymarket_tests/`
 
 ### Test 1 - No Parameters
 
@@ -235,7 +235,7 @@ The third start date (2025-11-12) was the key to discovering that the API **does
 within its 28-day data retention window. This makes the API suitable for **recent trend analysis** but not for *
 *historical research**.
 
-**Files Location:** `C:\kod\xt\downloads\polymarket_tests\` (32 files total)
+**Files Location:** `downloads/polymarket_tests/` (32 files total)
 
 ---
 

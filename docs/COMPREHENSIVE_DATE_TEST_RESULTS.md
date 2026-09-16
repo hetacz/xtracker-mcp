@@ -1,8 +1,8 @@
 # Final Test Results - 8 Test Cases with 3 Start Dates
 
 **Test Date:** 2025-11-28 12:08  
-**Script:** `test_comprehensive_dates.py`  
-**Output Directory:** `C:\kod\xt\downloads\polymarket_tests\`
+**Script:** `tests_db/test_comprehensive_dates.py`  
+**Output Directory:** `downloads/polymarket_tests/`
 
 ---
 
@@ -33,16 +33,16 @@
 
 ## Test Results Summary
 
-| Test | Start Date     | End Date   | Status | Size (KB) | Items   | Actual Date Range   | Days     |
-|------|----------------|------------|--------|-----------|---------|---------------------|----------|
-| 1    | (none)         | (none)     | ✅ 200  | 289       | 896     | Oct 31 - Nov 28     | 28       |
-| 2    | 2024-08-08     | (none)     | ✅ 200  | 289       | 896     | Oct 31 - Nov 28     | 28       |
-| 3    | 2025-03-03     | (none)     | ✅ 200  | 289       | 896     | Oct 31 - Nov 28     | 28       |
-| 4    | **2025-11-12** | (none)     | ✅ 200  | **192**   | **595** | **Nov 12 - Nov 28** | **16** ⭐ |
-| 5    | (none)         | 2025-11-19 | ✅ 200  | 289       | 896     | Oct 31 - Nov 28     | 28       |
-| 6    | 2024-08-08     | 2025-11-19 | ✅ 200  | 187       | 583     | Oct 31 - Nov 19     | 19       |
-| 7    | 2025-03-03     | 2025-11-19 | ✅ 200  | 187       | 583     | Oct 31 - Nov 19     | 19       |
-| 8    | **2025-11-12** | 2025-11-19 | ✅ 200  | **90**    | **282** | **Nov 12 - Nov 19** | **7** ⭐  |
+| Test | Start Date     | End Date   | Status | Size (KB) | Items   | Actual Date Range   | Days      |
+|------|----------------|------------|--------|-----------|---------|---------------------|-----------|
+| 1    | (none)         | (none)     | ✅ 200 | 289       | 896     | Oct 31 - Nov 28     | 28        |
+| 2    | 2024-08-08     | (none)     | ✅ 200 | 289       | 896     | Oct 31 - Nov 28     | 28        |
+| 3    | 2025-03-03     | (none)     | ✅ 200 | 289       | 896     | Oct 31 - Nov 28     | 28        |
+| 4    | **2025-11-12** | (none)     | ✅ 200 | **192**   | **595** | **Nov 12 - Nov 28** | **16** ⭐ |
+| 5    | (none)         | 2025-11-19 | ✅ 200 | 289       | 896     | Oct 31 - Nov 28     | 28        |
+| 6    | 2024-08-08     | 2025-11-19 | ✅ 200 | 187       | 583     | Oct 31 - Nov 19     | 19        |
+| 7    | 2025-03-03     | 2025-11-19 | ✅ 200 | 187       | 583     | Oct 31 - Nov 19     | 19        |
+| 8    | **2025-11-12** | 2025-11-19 | ✅ 200 | **90**    | **282** | **Nov 12 - Nov 19** | **7** ⭐  |
 
 ---
 
@@ -60,10 +60,10 @@
 
 ### Comparison: Historical vs Recent Start Dates
 
-| Test | Start Date | Within Window?          | Items   | Date Range                      |
-|------|------------|-------------------------|---------|---------------------------------|
-| 2    | 2024-08-08 | ❌ No (16 months old)    | 896     | Oct 31 - Nov 28 (28 days)       |
-| 3    | 2025-03-03 | ❌ No (9 months old)     | 896     | Oct 31 - Nov 28 (28 days)       |
+| Test | Start Date | Within Window?           | Items   | Date Range                       |
+|------|------------|--------------------------|---------|----------------------------------|
+| 2    | 2024-08-08 | ❌ No (16 months old)    | 896     | Oct 31 - Nov 28 (28 days)        |
+| 3    | 2025-03-03 | ❌ No (9 months old)     | 896     | Oct 31 - Nov 28 (28 days)        |
 | 4    | 2025-11-12 | ✅ **Yes (16 days ago)** | **595** | **Nov 12 - Nov 28 (16 days)** ⭐ |
 
 **Key Insight:** The API **does honor startDate**, but only when it falls within the available 28-day data window!
@@ -84,11 +84,11 @@ This is the most precisely filtered test:
 
 ### Comparison: All "Both Dates" Tests
 
-| Test | Start Date | End Date   | Within Window? | Items   | Duration     |
-|------|------------|------------|----------------|---------|--------------|
-| 6    | 2024-08-08 | 2025-11-19 | Start: ❌       | 583     | 19 days      |
-| 7    | 2025-03-03 | 2025-11-19 | Start: ❌       | 583     | 19 days      |
-| 8    | 2025-11-12 | 2025-11-19 | Start: ✅       | **282** | **7 days** ⭐ |
+| Test | Start Date | End Date   | Within Window? | Items   | Duration      |
+|------|------------|------------|----------------|---------|---------------|
+| 6    | 2024-08-08 | 2025-11-19 | Start: ❌      | 583     | 19 days       |
+| 7    | 2025-03-03 | 2025-11-19 | Start: ❌      | 583     | 19 days       |
+| 8    | 2025-11-12 | 2025-11-19 | Start: ✅      | **282** | **7 days** ⭐ |
 
 Tests 6 & 7 return identical results (583 items) because their historical start dates are ignored. Test 8 returns fewer
 items (282) because **both** date parameters are respected!
@@ -97,7 +97,7 @@ items (282) because **both** date parameters are respected!
 
 ## CSV Files Created
 
-All files saved to: `C:\kod\xt\downloads\polymarket_tests\`
+All files saved to: `downloads/polymarket_tests/`
 
 ### Test 1 - No Parameters
 
@@ -235,7 +235,7 @@ The third start date (2025-11-12) was the key to discovering that the API **does
 within its 28-day data retention window. This makes the API suitable for **recent trend analysis** but not for *
 *historical research**.
 
-**Files Location:** `C:\kod\xt\downloads\polymarket_tests\` (32 files total)
+**Files Location:** `downloads/polymarket_tests/` (32 files total)
 
 ---
 
