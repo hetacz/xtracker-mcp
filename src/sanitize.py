@@ -197,6 +197,16 @@ def _align_now_to_minutes(now: pd.Timestamp, minutes: int) -> pd.Timestamp:
     return now_utc.floor(f"{int(minutes)}min").tz_convert(ET_TZ)
 
 
+def _months_ago_et(now_et: pd.Timestamp, months: int) -> pd.Timestamp:
+    """Subtract calendar months in ET with explicit DST boundary handling.
+
+    Move missing spring times to the first valid instant after the gap. For
+    repeated autumn times, use the earlier (DST) occurrence to retain both folds.
+    """
+    cutoff_naive = now_et.tz_localize(None) - pd.DateOffset(months=months)
+    return cutoff_naive.tz_localize(ET_TZ, nonexistent='shift_forward', ambiguous=True)
+
+
 def _write_time_buckets(df: DataFrame, path: str, column: str) -> bytes:
     view = df[[column, 'total_count']].copy()
     view[column] = _isoformat_series(view[column], timespec='seconds')
@@ -287,7 +297,7 @@ def create_clean_timestamps_csv(
 
     def _mask_last_n_months_et(series: pd.Series, months: int = trim_to_months) -> pd.Series:
         now_et = pd.Timestamp.now(tz=ET_TZ)
-        cutoff = now_et - pd.DateOffset(months=months)
+        cutoff = _months_ago_et(now_et, months)
         return series.map(lambda d: d >= cutoff)
 
     output_path = _resolve_csv_path(output_prefix)
@@ -703,7 +713,7 @@ def process_by_15min(
 
     # Recent window (last `months`) aligned to 15-min
     now_et = pd.Timestamp.now(tz=ET_TZ)
-    cutoff_raw = now_et - pd.DateOffset(months=max(int(months), 0))
+    cutoff_raw = _months_ago_et(now_et, max(int(months), 0))
     cutoff_aligned = _align_now_to_minutes(cutoff_raw, 15)
     recent = grouped_dt.loc[grouped_dt['15m_bucket_start_et'] >= cutoff_aligned].copy()
     recent_sorted = recent.sort_values('15m_bucket_start_et', kind='stable')
