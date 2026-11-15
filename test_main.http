@@ -123,3 +123,7 @@ Accept: {{contentType}}
 %}
 
 ###
+
+### Backfill from 9999 hours before the newest stored post (bypasses cache)
+GET {{baseUrl}}/latest?lookback=9999h
+Accept: {{contentType}}

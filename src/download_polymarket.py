@@ -3,7 +3,7 @@ import json
 import logging
 import os
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import pytz
@@ -54,6 +54,17 @@ UTC_PM_PREFIX = os.path.join(DOWNLOAD_DIR_PM, 'utc_elonmusk_pm')
 UTC_PM_PATH = f"{UTC_PM_PREFIX}.csv"
 
 ENCODING = 'utf-8'
+DEFAULT_LOOKBACK_HOURS = 1
+
+
+def _lookback_delta(lookback_hours: int | None) -> timedelta:
+    hours = DEFAULT_LOOKBACK_HOURS if lookback_hours is None else lookback_hours
+    if isinstance(hours, bool) or not isinstance(hours, int) or hours < 1:
+        raise ValueError("lookback must be a positive whole number of hours")
+    try:
+        return timedelta(hours=hours)
+    except OverflowError as exc:
+        raise ValueError("lookback is too large") from exc
 
 
 def _check_modify_date(path: str, modify_date: float = 300) -> bool:
@@ -115,11 +126,12 @@ def fetch_tweets_from_api(
         # Save raw response for debugging
         _save_raw_json_response(data, "fetch")
 
-        if not data.get('success', False):
-            logger.error(f"API returned success=false: {data}")
-            return []
+        if not isinstance(data, dict) or data.get('success') is not True:
+            raise RuntimeError("XTracker API did not return success=true")
 
-        posts = data.get('data', [])
+        posts = data.get('data')
+        if not isinstance(posts, list):
+            raise RuntimeError("XTracker API did not return a posts list")
         logger.info(f"Received {len(posts)} posts from API")
 
         # Extract id (platformId) and text (content)
@@ -141,13 +153,14 @@ def fetch_tweets_from_api(
 
     except Exception as e:
         logger.error(f"Error fetching from Polymarket API: {e}")
-        return []
+        raise RuntimeError("Failed to fetch posts from XTracker") from e
 
 
 def fetch_and_update_database(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     auto_detect_start: bool = True,
+    lookback_hours: int | None = None,
 ) -> tuple[int, int]:
     """Fetch new tweets from API and update the database.
 
@@ -155,20 +168,34 @@ def fetch_and_update_database(
         start_date: Optional start date (ISO format)
         end_date: Optional end date (ISO format)
         auto_detect_start: If True and no start_date provided, auto-detect from database
+        lookback_hours: Hours before the newest stored post (default one hour).
+            An explicit lookback uses current UTC time when the database is empty
+            and cannot be combined with start_date or auto_detect_start=False.
 
     Returns:
         Tuple of (total_tweets_in_db, new_tweets_added)
     """
-    # Auto-detect start date from most recent tweet in database
+    lookback = _lookback_delta(lookback_hours)
+    if lookback_hours is not None and (start_date is not None or not auto_detect_start):
+        raise ValueError("lookback requires automatic start-date detection")
+
     if auto_detect_start and start_date is None:
         most_recent = get_most_recent_timestamp()
-        if most_recent:
-            # Fetch from 1 hour before the last tweet (buffer for reliability)
-            buffered_start = most_recent - timedelta(hours=1)
+        if most_recent is None and lookback_hours is not None:
+            most_recent = datetime.now(timezone.utc)
+        if most_recent is not None:
+            try:
+                buffered_start = most_recent - lookback
+            except OverflowError as exc:
+                raise ValueError("lookback extends before the supported date range") from exc
             start_date = buffered_start.strftime("%Y-%m-%dT%H:%M:%S.000Z")
-            logger.info(f"Auto-detected start date from database: {start_date}")
+            logger.info(
+                "Fetching posts from %s with a %s-hour lookback",
+                start_date,
+                int(lookback.total_seconds() // 3600),
+            )
         else:
-            logger.info("Database empty, fetching without start date (last 1 month)")
+            logger.info("Database empty, fetching without a start date")
 
     # Fetch from API
     tweets = fetch_tweets_from_api(start_date, end_date)
@@ -179,16 +206,20 @@ def fetch_and_update_database(
     return total, added
 
 
-def _download_all_pm(force: bool = False) -> tuple[bytes, bytes, bytes]:
+def _download_all_pm(
+    force: bool = False,
+    lookback_hours: int | None = None,
+) -> tuple[bytes, bytes, bytes]:
     """Download and process Polymarket tweets with 5-minute caching.
 
     Set force=True to bypass the cache freshness check and fetch new data.
+    An explicit lookback_hours also bypasses the cache and widens the fetch.
 
     Returns:
         tuple of (clean_csv_bytes, utc_csv_bytes, cc_csv_bytes)
     """
     # Check cache freshness (5 minutes)
-    if not force and all(
+    if not force and lookback_hours is None and all(
         _check_modify_date(p)
         for p in (RAW_PM_PATH, PRE_PM_PATH, CLEAN_PM_PATH, UTC_PM_PATH, CC_PM_PATH)
     ):
@@ -204,7 +235,10 @@ def _download_all_pm(force: bool = False) -> tuple[bytes, bytes, bytes]:
         logger.info('Fetching fresh Polymarket data')
 
         # Fetch and update database
-        total, added = fetch_and_update_database(auto_detect_start=True)
+        total, added = fetch_and_update_database(
+            auto_detect_start=True,
+            lookback_hours=lookback_hours,
+        )
         logger.info(f"Database updated: {total} total tweets, {added} new tweets added")
 
         # Convert database to 3-column CSV format
@@ -225,27 +259,27 @@ def _download_all_pm(force: bool = False) -> tuple[bytes, bytes, bytes]:
         return clean_bytes, utc_bytes, cc_bytes
 
 
-def _download_pm(force: bool = False) -> bytes:
+def _download_pm(force: bool = False, lookback_hours: int | None = None) -> bytes:
     """Download and process Polymarket tweets, return clean CSV bytes."""
-    clean_bytes, _, _ = _download_all_pm(force)
+    clean_bytes, _, _ = _download_all_pm(force, lookback_hours)
     return clean_bytes
 
 
 # Mirror all the endpoint functions from download.py
 
-def get_tweets_by_hour_pm(force: bool = False) -> str:
+def get_tweets_by_hour_pm(force: bool = False, lookback_hours: int | None = None) -> str:
     """Return normalized tweet counts grouped by hour (ET) as CSV text."""
-    return process_by_hour(_download_pm(force)).decode(ENCODING)
+    return process_by_hour(_download_pm(force, lookback_hours)).decode(ENCODING)
 
 
-def get_tweets_by_date_pm(force: bool = False) -> str:
+def get_tweets_by_date_pm(force: bool = False, lookback_hours: int | None = None) -> str:
     """Return tweet counts grouped by date (ET) as CSV text."""
-    return process_by_date(_download_pm(force)).decode(ENCODING)
+    return process_by_date(_download_pm(force, lookback_hours)).decode(ENCODING)
 
 
-def get_tweets_by_weekday_pm(force: bool = False) -> str:
+def get_tweets_by_weekday_pm(force: bool = False, lookback_hours: int | None = None) -> str:
     """Return tweet counts grouped by weekday (ET) as CSV text."""
-    return process_by_weekday(_download_pm(force)).decode(ENCODING)
+    return process_by_weekday(_download_pm(force, lookback_hours)).decode(ENCODING)
 
 
 def _anchor_from_param(anchor: int) -> int:
@@ -254,35 +288,48 @@ def _anchor_from_param(anchor: int) -> int:
     return anchor
 
 
-def get_tweets_by_week_pm(anchor: int = 4, use_utc: bool = False, force: bool = False) -> str:
+def get_tweets_by_week_pm(
+    anchor: int = 4,
+    use_utc: bool = False,
+    force: bool = False,
+    lookback_hours: int | None = None,
+) -> str:
     """Return tweet counts grouped by week (starts on Friday 12:00 ET) as CSV text."""
     anchor = _anchor_from_param(anchor)
-    return process_by_week(_download_pm(force), anchor_weekday=anchor, use_utc=use_utc).decode(ENCODING)
+    return process_by_week(
+        _download_pm(force, lookback_hours),
+        anchor_weekday=anchor,
+        use_utc=use_utc,
+    ).decode(ENCODING)
 
 
-def get_latest_counts_pm(force: bool = False) -> str:
+def get_latest_counts_pm(force: bool = False, lookback_hours: int | None = None) -> str:
     """Return Tue/Fri counts as CSV text while refreshing weekly UTC CSVs for Polymarket data."""
-    return process_last_tue_fri_counts_with_weekly_refresh(_download_pm(force)).decode(ENCODING)
+    return process_last_tue_fri_counts_with_weekly_refresh(
+        _download_pm(force, lookback_hours),
+    ).decode(ENCODING)
 
 
-def get_tweets_by_15min_pm(force: bool = False) -> str:
+def get_tweets_by_15min_pm(force: bool = False, lookback_hours: int | None = None) -> str:
     """Return tweet counts grouped into 15-minute buckets (ET) as CSV text."""
-    return process_by_15min(_download_pm(force)).decode(ENCODING)
+    return process_by_15min(_download_pm(force, lookback_hours)).decode(ENCODING)
 
 
-def get_total_tweets_pm(force: bool = False) -> int:
+def get_total_tweets_pm(force: bool = False, lookback_hours: int | None = None) -> int:
     """Return the total number of tweets from Polymarket data."""
-    return count_tweets(_download_pm(force))
+    return count_tweets(_download_pm(force, lookback_hours))
 
 
-def get_avg_per_day_pm(force: bool = False) -> float:
+def get_avg_per_day_pm(force: bool = False, lookback_hours: int | None = None) -> float:
     """Return the average tweets per day from Polymarket data."""
-    return get_average_tweets_per_day(_download_pm(force))
+    return get_average_tweets_per_day(_download_pm(force, lookback_hours))
 
 
-def get_first_tweet_date_pm(force: bool = False) -> str:
+def get_first_tweet_date_pm(force: bool = False, lookback_hours: int | None = None) -> str:
     """Return the ISO timestamp of the first tweet (ET) from Polymarket data."""
-    dt = get_first_tweet_timestamp(_download_pm(force)).astimezone(pytz.timezone('America/New_York'))
+    dt = get_first_tweet_timestamp(
+        _download_pm(force, lookback_hours),
+    ).astimezone(pytz.timezone('America/New_York'))
     return dt.isoformat()
 
 
@@ -291,20 +338,22 @@ def get_time_now_pm() -> str:
     return datetime.now(pytz.timezone('America/New_York')).isoformat()
 
 
-def get_data_range_pm(force: bool = False) -> int:
+def get_data_range_pm(force: bool = False, lookback_hours: int | None = None) -> int:
     """Return the elapsed seconds between the first tweet and now (ET)."""
-    first_tweet = get_first_tweet_timestamp(_download_pm(force)).astimezone(pytz.timezone('America/New_York'))
+    first_tweet = get_first_tweet_timestamp(
+        _download_pm(force, lookback_hours),
+    ).astimezone(pytz.timezone('America/New_York'))
     now_et = datetime.now(pytz.timezone('America/New_York'))
     return int((now_et - first_tweet).total_seconds())
 
 
-def get_utc_csv_pm(force: bool = False) -> str:
+def get_utc_csv_pm(force: bool = False, lookback_hours: int | None = None) -> str:
     """Return the utc_elonmusk_pm.csv file as bytes."""
-    _, utc_bytes, _ = _download_all_pm(force)
+    _, utc_bytes, _ = _download_all_pm(force, lookback_hours)
     return utc_bytes.decode(ENCODING)
 
 
-def get_cc_csv_pm(force: bool = False) -> str:
+def get_cc_csv_pm(force: bool = False, lookback_hours: int | None = None) -> str:
     """Return the cc_elonmusk_pm.csv file as bytes (recent 6 months)."""
-    _, _, cc_bytes = _download_all_pm(force)
+    _, _, cc_bytes = _download_all_pm(force, lookback_hours)
     return cc_bytes.decode(ENCODING)

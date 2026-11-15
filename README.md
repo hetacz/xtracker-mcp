@@ -28,6 +28,31 @@ The TG fallback saves exactly `n` total Telegram-linked posts, including replies
 
 See [Telegram fallback pipeline](docs/TELEGRAM_FALLBACK.md) for the complete source, filtering, bucketing, schema, and comparison contract.
 
+## Backfilling older XTracker posts
+
+The `/pm/*` data endpoints accept an optional `lookback` query parameter with a
+positive whole number of hours, for example:
+
+```text
+http://127.0.0.1:8002/pm/latest?lookback=9999h
+http://127.0.0.1:8002/pm/utc_csv?lookback=9999h
+http://127.0.0.1:8002/pm/week?a=4&utc=true&lookback=9999h
+```
+
+The range starts that many hours before the newest post stored in
+`historic/elonmusk_db.csv`; an empty database uses current UTC time instead.
+Supplying `lookback` bypasses the five-minute cache, so `force=true` is not
+required. With no `lookback`, refreshes retain the normal one-hour overlap and
+cache behavior. `/pm/time_now` does not fetch data and does not use this option.
+
+A refresh appends previously unseen IDs and preserves existing rows, including
+posts no longer returned by the API. Repeating the request does not duplicate
+IDs. All returned posts are considered for insertion: a wide backfill can also
+add historical replies that differ from settled market counts. It does not
+apply per-market eligibility rules. Recovery is limited to the history XTracker
+currently returns. Upstream errors fail the request instead of reporting a
+successful refresh from old data.
+
 ## Development workflow
 - Follow standard PEP 8 style with 4-space indentation and fully typed public callables.
 - Prefer `logging.getLogger(__name__)` over ad-hoc prints when adding diagnostics.

@@ -1,4 +1,5 @@
 import logging
+import re
 from typing import Any, Callable
 
 from mcp.server.fastmcp import FastMCP
@@ -255,11 +256,30 @@ def _parse_post_count(request: Request) -> int:
     return count
 
 
-def _make_force_stream_handler(func: Callable[[bool], Any]) -> Callable[[Request], StreamingResponse]:
+def _parse_lookback(request: Request, allow_lookback: bool) -> int | None:
+    raw = request.query_params.get("lookback")
+    if raw is None:
+        return None
+    if not allow_lookback:
+        raise ValueError("lookback is supported only on /pm data endpoints")
+    if re.fullmatch(r"[1-9][0-9]*h", raw) is None:
+        raise ValueError("lookback must be a positive whole number of hours, e.g. 9999h")
+    return int(raw[:-1])
+
+
+def _make_force_stream_handler(
+    func: Callable[..., Any],
+    *,
+    allow_lookback: bool = False,
+) -> Callable[[Request], StreamingResponse]:
     def handler(request: Request) -> StreamingResponse:
         try:
             force = _parse_bool_flag(request, "force")
-            result = func(force)
+            lookback_hours = _parse_lookback(request, allow_lookback)
+            if lookback_hours is None:
+                result = func(force)
+            else:
+                result = func(force, lookback_hours=lookback_hours)
             body = result if isinstance(result, (str, bytes)) else str(result)
             return StreamingResponse(body, media_type="text/event-stream")
         except ValueError as exc:
@@ -273,13 +293,21 @@ def _make_force_stream_handler(func: Callable[[bool], Any]) -> Callable[[Request
     return handler
 
 
-def _week_handler_factory(func: Callable[[int, bool, bool], str]) -> Callable[[Request], StreamingResponse]:
+def _week_handler_factory(
+    func: Callable[..., str],
+    *,
+    allow_lookback: bool = False,
+) -> Callable[[Request], StreamingResponse]:
     def handler(request: Request) -> StreamingResponse:
         try:
             anchor = _parse_anchor(request)
             utc_flag = _parse_bool_flag(request, "utc")
             force = _parse_bool_flag(request, "force")
-            result = func(anchor, utc_flag, force)
+            lookback_hours = _parse_lookback(request, allow_lookback)
+            if lookback_hours is None:
+                result = func(anchor, utc_flag, force)
+            else:
+                result = func(anchor, utc_flag, force, lookback_hours=lookback_hours)
             body = result if isinstance(result, (str, bytes)) else str(result)
             return StreamingResponse(body, media_type="text/event-stream")
         except ValueError as exc:
@@ -335,19 +363,19 @@ utc_csv = _make_force_stream_handler(get_utc_csv)
 cc_csv = _make_force_stream_handler(get_cc_csv)
 
 # Polymarket endpoint handlers
-hour_pm = _make_force_stream_handler(get_tweets_by_hour_pm)
-date_pm = _make_force_stream_handler(get_tweets_by_date_pm)
-weekday_pm = _make_force_stream_handler(get_tweets_by_weekday_pm)
-week_pm = _week_handler_factory(get_tweets_by_week_pm)
-latest_pm = _make_force_stream_handler(get_latest_counts_pm)
-fifteen_pm = _make_force_stream_handler(get_tweets_by_15min_pm)
-total_pm = _make_force_stream_handler(get_total_tweets_pm)
-avg_day_pm = _make_force_stream_handler(get_avg_per_day_pm)
-iso_first_tweet_pm = _make_force_stream_handler(get_first_tweet_date_pm)
+hour_pm = _make_force_stream_handler(get_tweets_by_hour_pm, allow_lookback=True)
+date_pm = _make_force_stream_handler(get_tweets_by_date_pm, allow_lookback=True)
+weekday_pm = _make_force_stream_handler(get_tweets_by_weekday_pm, allow_lookback=True)
+week_pm = _week_handler_factory(get_tweets_by_week_pm, allow_lookback=True)
+latest_pm = _make_force_stream_handler(get_latest_counts_pm, allow_lookback=True)
+fifteen_pm = _make_force_stream_handler(get_tweets_by_15min_pm, allow_lookback=True)
+total_pm = _make_force_stream_handler(get_total_tweets_pm, allow_lookback=True)
+avg_day_pm = _make_force_stream_handler(get_avg_per_day_pm, allow_lookback=True)
+iso_first_tweet_pm = _make_force_stream_handler(get_first_tweet_date_pm, allow_lookback=True)
 now_pm = _make_stream_handler(get_time_now_pm)
-data_span_pm = _make_force_stream_handler(get_data_range_pm)
-utc_csv_pm = _make_force_stream_handler(get_utc_csv_pm)
-cc_csv_pm = _make_force_stream_handler(get_cc_csv_pm)
+data_span_pm = _make_force_stream_handler(get_data_range_pm, allow_lookback=True)
+utc_csv_pm = _make_force_stream_handler(get_utc_csv_pm, allow_lookback=True)
+cc_csv_pm = _make_force_stream_handler(get_cc_csv_pm, allow_lookback=True)
 
 # Starlette route registration
 app.add_route("/", bump, methods=["GET", "POST"])  # healthcheck
