@@ -142,7 +142,7 @@ def test_fetch_saves_full_post_data_and_fails_closed_on_telegram_labels(
     assert by_id[reply_id]["included_in_15m"] == "false"
     assert by_id[reply_id]["filter_reason"] == "reply_to_other"
     assert by_id["123"]["filter_reason"] == "unlabeled"
-    assert records[0]["created_at_utc"] == "2026-08-27T12:17:00.000Z"
+    assert records[0]["created_at_utc"] == "2026-08-27T12:17:00.000+00:00"
     assert records[0]["telegram_message_id"] == "103"
     assert records[0]["telegram_datetime"] == "2026-08-27T12:17:08+00:00"
     assert records[0]["alert_delay_seconds"] == "8.000"
@@ -182,8 +182,8 @@ def test_process_by_15min_pair_writes_et_and_utc_files(tmp_path) -> None:
         {"15m_bucket_start_et": "2024-01-15T10:15:00-05:00", "total_count": 1},
     ]
     assert utc.to_dict("records") == [
-        {"15m_bucket_start_utc": "2024-01-15T15:00:00Z", "total_count": 2},
-        {"15m_bucket_start_utc": "2024-01-15T15:15:00Z", "total_count": 1},
+        {"15m_bucket_start_utc": "2024-01-15T15:00:00+00:00", "total_count": 2},
+        {"15m_bucket_start_utc": "2024-01-15T15:15:00+00:00", "total_count": 1},
     ]
     assert (tmp_path / "posts_by_15min.csv").read_bytes() == et_bytes
     assert (tmp_path / "posts_by_15min_utc.csv").read_bytes() == utc_bytes
@@ -212,7 +212,7 @@ def test_fetch_tg_posts_writes_named_pair_and_returns_requested_timezone(
     assert utc_prefix.with_suffix(".csv").exists()
 
 
-def test_tg_http_route_applies_defaults_and_selects_utc(monkeypatch) -> None:
+def test_tg_http_route_defaults_to_utc_and_selects_et(monkeypatch) -> None:
     calls: list[tuple[int, bool]] = []
 
     def fake_fetch(n: int, utc: bool) -> str:
@@ -235,16 +235,16 @@ def test_tg_http_route_applies_defaults_and_selects_utc(monkeypatch) -> None:
         return response.status_code, response.body.decode()
 
     default_status, default_body = call_handler(b"")
-    utc_status, utc_body = call_handler(b"n=25&utc=true")
+    et_status, et_body = call_handler(b"n=25&utc=false")
     invalid_status, _ = call_handler(b"n=0")
 
     assert any(route.path == "/tg/fetch" for route in main.app.routes)
     assert default_status == 200
-    assert default_body.startswith("15m_bucket_start_et")
-    assert utc_status == 200
-    assert utc_body.startswith("15m_bucket_start_utc")
+    assert default_body.startswith("15m_bucket_start_utc")
+    assert et_status == 200
+    assert et_body.startswith("15m_bucket_start_et")
     assert invalid_status == 400
-    assert calls == [(1_000, False), (25, True)]
+    assert calls == [(1_000, True), (25, False)]
 
 
 def test_tg_http_route_rejects_post_count_above_limit() -> None:

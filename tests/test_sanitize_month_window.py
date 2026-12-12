@@ -127,3 +127,25 @@ def test_clean_timestamps_empty_or_invalid_ids(tmp_path, input_csv):
     assert outputs == (b"timestamp\n",) * 3
     for name in ("clean", "utc", "recent"):
         assert (tmp_path / f"{name}.csv").read_bytes() == b"timestamp\n"
+
+
+def test_timestamp_files_order_backfilled_posts_by_instant_across_dst(monkeypatch, tmp_path):
+    _freeze_now(monkeypatch, "2026-11-02T00:01:00-05:00")
+    # 01:45 EDT is earlier than 01:15 EST. Two distinct posts share a millisecond.
+    earlier = pd.Timestamp("2026-11-01T01:45:00.123-04:00")
+    later = pd.Timestamp("2026-11-01T01:15:00.456-05:00")
+    older = pd.Timestamp("2026-01-01T00:00:00-05:00")
+    ids = [
+        ((ts.value // 1_000_000 - sanitize.TWITTER_EPOCH_MS) << 22) + i
+        for i, ts in enumerate((later, earlier, older, earlier))
+    ]
+    outputs = sanitize.create_clean_timestamps_csv(
+        pd.DataFrame({"id": ids}).to_csv(index=False).encode(),
+        str(tmp_path / "clean"), str(tmp_path / "utc"), str(tmp_path / "recent"),
+        write_15min=False,
+    )
+    for name, output in zip(("clean", "utc", "recent"), outputs):
+        assert (tmp_path / f"{name}.csv").read_bytes() == output
+        expected = [earlier, earlier, later] if name == "recent" else [older, earlier, earlier, later]
+        actual = pd.to_datetime(pd.read_csv(io.BytesIO(output))["timestamp"], utc=True)
+        assert actual.tolist() == expected

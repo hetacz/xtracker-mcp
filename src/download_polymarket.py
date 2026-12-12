@@ -6,7 +6,6 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-import pytz
 import requests
 
 from src.db import (
@@ -16,6 +15,7 @@ from src.db import (
 )
 from src.sanitize import (
     DOWNLOAD_DIR,
+    ET_TZ,
     count_tweets,
     create_clean_timestamps_csv,
     get_average_tweets_per_day,
@@ -28,6 +28,7 @@ from src.sanitize import (
     process_last_tue_fri_counts_with_weekly_refresh,
     sanitize_csv_to_file,
     save_tweets_to_csv,
+    timestamp_export,
 )
 
 logger = logging.getLogger(__name__)
@@ -55,6 +56,10 @@ UTC_PM_PATH = f"{UTC_PM_PREFIX}.csv"
 
 ENCODING = 'utf-8'
 DEFAULT_LOOKBACK_HOURS = 1
+
+
+class XTrackerFetchError(RuntimeError):
+    """The upstream request failed or XTracker returned an invalid response."""
 
 
 def _lookback_delta(lookback_hours: int | None) -> timedelta:
@@ -153,7 +158,7 @@ def fetch_tweets_from_api(
 
     except Exception as e:
         logger.error(f"Error fetching from Polymarket API: {e}")
-        raise RuntimeError("Failed to fetch posts from XTracker") from e
+        raise XTrackerFetchError("Failed to fetch posts from XTracker") from e
 
 
 def fetch_and_update_database(
@@ -209,6 +214,8 @@ def fetch_and_update_database(
 def _download_all_pm(
     force: bool = False,
     lookback_hours: int | None = None,
+    *,
+    write_15min: bool = True,
 ) -> tuple[bytes, bytes, bytes]:
     """Download and process Polymarket tweets with 5-minute caching.
 
@@ -254,6 +261,7 @@ def _download_all_pm(
             CLEAN_PM_PREFIX,
             UTC_PM_PREFIX,
             CC_PM_PREFIX,
+            write_15min=write_15min,
         )
 
         return clean_bytes, utc_bytes, cc_bytes
@@ -267,19 +275,25 @@ def _download_pm(force: bool = False, lookback_hours: int | None = None) -> byte
 
 # Mirror all the endpoint functions from download.py
 
-def get_tweets_by_hour_pm(force: bool = False, lookback_hours: int | None = None) -> str:
-    """Return normalized tweet counts grouped by hour (ET) as CSV text."""
-    return process_by_hour(_download_pm(force, lookback_hours)).decode(ENCODING)
+def get_tweets_by_hour_pm(
+    force: bool = False, lookback_hours: int | None = None, *, use_utc: bool = True,
+) -> str:
+    """Return normalized tweet counts grouped by hour in UTC or Eastern time as CSV text."""
+    return process_by_hour(_download_pm(force, lookback_hours), use_utc=use_utc).decode(ENCODING)
 
 
-def get_tweets_by_date_pm(force: bool = False, lookback_hours: int | None = None) -> str:
-    """Return tweet counts grouped by date (ET) as CSV text."""
-    return process_by_date(_download_pm(force, lookback_hours)).decode(ENCODING)
+def get_tweets_by_date_pm(
+    force: bool = False, lookback_hours: int | None = None, *, use_utc: bool = True,
+) -> str:
+    """Return tweet counts grouped by date in UTC or Eastern time as CSV text."""
+    return process_by_date(_download_pm(force, lookback_hours), use_utc=use_utc).decode(ENCODING)
 
 
-def get_tweets_by_weekday_pm(force: bool = False, lookback_hours: int | None = None) -> str:
-    """Return tweet counts grouped by weekday (ET) as CSV text."""
-    return process_by_weekday(_download_pm(force, lookback_hours)).decode(ENCODING)
+def get_tweets_by_weekday_pm(
+    force: bool = False, lookback_hours: int | None = None, *, use_utc: bool = True,
+) -> str:
+    """Return tweet counts grouped by weekday in UTC or Eastern time as CSV text."""
+    return process_by_weekday(_download_pm(force, lookback_hours), use_utc=use_utc).decode(ENCODING)
 
 
 def _anchor_from_param(anchor: int) -> int:
@@ -290,7 +304,7 @@ def _anchor_from_param(anchor: int) -> int:
 
 def get_tweets_by_week_pm(
     anchor: int = 4,
-    use_utc: bool = False,
+    use_utc: bool = True,
     force: bool = False,
     lookback_hours: int | None = None,
 ) -> str:
@@ -303,16 +317,22 @@ def get_tweets_by_week_pm(
     ).decode(ENCODING)
 
 
-def get_latest_counts_pm(force: bool = False, lookback_hours: int | None = None) -> str:
+def get_latest_counts_pm(
+    force: bool = False, lookback_hours: int | None = None, *, use_utc: bool = True,
+) -> str:
     """Return Tue/Fri counts as CSV text while refreshing weekly UTC CSVs for Polymarket data."""
     return process_last_tue_fri_counts_with_weekly_refresh(
-        _download_pm(force, lookback_hours),
+        _download_pm(force, lookback_hours), use_utc=use_utc,
     ).decode(ENCODING)
 
 
-def get_tweets_by_15min_pm(force: bool = False, lookback_hours: int | None = None) -> str:
-    """Return tweet counts grouped into 15-minute buckets (ET) as CSV text."""
-    return process_by_15min(_download_pm(force, lookback_hours)).decode(ENCODING)
+def get_tweets_by_15min_pm(
+    force: bool = False, lookback_hours: int | None = None, *, use_utc: bool = True,
+) -> str:
+    """Return tweet counts grouped into 15-minute buckets in UTC or Eastern time as CSV text."""
+    # Generate the response and all eight exports together, even on a cache hit.
+    clean_bytes, _, _ = _download_all_pm(force, lookback_hours, write_15min=False)
+    return process_by_15min(clean_bytes, use_utc=use_utc).decode(ENCODING)
 
 
 def get_total_tweets_pm(force: bool = False, lookback_hours: int | None = None) -> int:
@@ -320,40 +340,46 @@ def get_total_tweets_pm(force: bool = False, lookback_hours: int | None = None) 
     return count_tweets(_download_pm(force, lookback_hours))
 
 
-def get_avg_per_day_pm(force: bool = False, lookback_hours: int | None = None) -> float:
-    """Return the average tweets per day from Polymarket data."""
-    return get_average_tweets_per_day(_download_pm(force, lookback_hours))
+def get_avg_per_day_pm(
+    force: bool = False, lookback_hours: int | None = None, *, use_utc: bool = True,
+) -> float:
+    """Return average posts per calendar day in the selected timezone."""
+    return get_average_tweets_per_day(_download_pm(force, lookback_hours), use_utc=use_utc)
 
 
-def get_first_tweet_date_pm(force: bool = False, lookback_hours: int | None = None) -> str:
-    """Return the ISO timestamp of the first tweet (ET) from Polymarket data."""
-    dt = get_first_tweet_timestamp(
-        _download_pm(force, lookback_hours),
-    ).astimezone(pytz.timezone('America/New_York'))
-    return dt.isoformat()
+def get_first_tweet_date_pm(
+    force: bool = False, lookback_hours: int | None = None, *, use_utc: bool = True,
+) -> str:
+    """Return the earliest post time with a numeric timezone offset."""
+    dt = get_first_tweet_timestamp(_download_pm(force, lookback_hours))
+    return dt.astimezone(timezone.utc if use_utc else ET_TZ).isoformat()
 
 
-def get_time_now_pm() -> str:
-    """Return the current ET ISO timestamp."""
-    return datetime.now(pytz.timezone('America/New_York')).isoformat()
+def get_time_now_pm(*, use_utc: bool = True) -> str:
+    """Return the current time with a numeric timezone offset."""
+    return datetime.now(timezone.utc if use_utc else ET_TZ).isoformat()
 
 
 def get_data_range_pm(force: bool = False, lookback_hours: int | None = None) -> int:
     """Return the elapsed seconds between the first tweet and now (ET)."""
     first_tweet = get_first_tweet_timestamp(
         _download_pm(force, lookback_hours),
-    ).astimezone(pytz.timezone('America/New_York'))
-    now_et = datetime.now(pytz.timezone('America/New_York'))
+    ).astimezone(ET_TZ)
+    now_et = datetime.now(ET_TZ)
     return int((now_et - first_tweet).total_seconds())
 
 
-def get_utc_csv_pm(force: bool = False, lookback_hours: int | None = None) -> str:
-    """Return the utc_elonmusk_pm.csv file as bytes."""
+def get_utc_csv_pm(
+    force: bool = False, lookback_hours: int | None = None, *, use_utc: bool = True,
+) -> str:
+    """Return the full timestamp history in UTC or Eastern time."""
     _, utc_bytes, _ = _download_all_pm(force, lookback_hours)
-    return utc_bytes.decode(ENCODING)
+    return timestamp_export(utc_bytes, use_utc=use_utc).decode(ENCODING)
 
 
-def get_cc_csv_pm(force: bool = False, lookback_hours: int | None = None) -> str:
-    """Return the cc_elonmusk_pm.csv file as bytes (recent 6 months)."""
+def get_cc_csv_pm(
+    force: bool = False, lookback_hours: int | None = None, *, use_utc: bool = True,
+) -> str:
+    """Keep the cached six-month selection when changing display timezone."""
     _, _, cc_bytes = _download_all_pm(force, lookback_hours)
-    return cc_bytes.decode(ENCODING)
+    return timestamp_export(cc_bytes, use_utc=use_utc).decode(ENCODING)

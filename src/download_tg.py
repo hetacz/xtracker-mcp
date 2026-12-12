@@ -291,10 +291,7 @@ def _raw_tg_record(
     telegram_time = _telegram_datetime(message["telegram_datetime"])
     return {
         "id": post_id,
-        "created_at_utc": timestamp.isoformat(timespec="milliseconds").replace(
-            "+00:00",
-            "Z",
-        ),
+        "created_at_utc": timestamp.isoformat(timespec="milliseconds"),
         "telegram_message_id": str(message["message_id"]),
         "telegram_datetime": message["telegram_datetime"],
         "alert_delay_seconds": (
@@ -410,7 +407,7 @@ def _posts_to_timestamp_csv(posts: list[tuple[str, datetime]]) -> bytes:
 
 def fetch_tg_posts_by_15min(
     n: int = DEFAULT_POST_COUNT,
-    utc: bool = False,
+    utc: bool = True,
 ) -> str:
     """Save ``n`` total posts, filter replies, and refresh both aggregates."""
     posts = fetch_latest_non_reply_posts(n)

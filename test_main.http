@@ -1,10 +1,9 @@
-# Test your FastAPI endpoints
+# XT HTTP endpoints
 
 @baseUrl = http://127.0.0.1:8001/pm
-@contentType = application/json
 
 GET {{baseUrl}}/hour
-Accept: {{contentType}}
+Accept: text/csv
 
 > {%
     client.test("Request '/hour' executed successfully", function () {
@@ -15,7 +14,7 @@ Accept: {{contentType}}
 ###
 
 GET {{baseUrl}}/date
-Accept: {{contentType}}
+Accept: text/csv
 
 > {%
     client.test("Request '/date' executed successfully", function () {
@@ -26,7 +25,7 @@ Accept: {{contentType}}
 ###
 
 GET {{baseUrl}}/weekday
-Accept: {{contentType}}
+Accept: text/csv
 
 > {%
     client.test("Request '/weekday' executed successfully", function () {
@@ -37,7 +36,7 @@ Accept: {{contentType}}
 ###
 
 GET {{baseUrl}}/week
-Accept: {{contentType}}
+Accept: text/csv
 
 > {%
     client.test("Request '/week' executed successfully", function () {
@@ -48,7 +47,7 @@ Accept: {{contentType}}
 ###
 
 GET {{baseUrl}}/week?a=1
-Accept: {{contentType}}
+Accept: text/csv
 
 > {%
     client.test("Request '/week' with anchor executed successfully", function () {
@@ -59,7 +58,7 @@ Accept: {{contentType}}
 ###
 
 GET {{baseUrl}}/week?utc=true
-Accept: {{contentType}}
+Accept: text/csv
 
 > {%
     client.test("Request '/week' with utc flag executed successfully", function () {
@@ -70,7 +69,7 @@ Accept: {{contentType}}
 ###
 
 GET {{baseUrl}}/total
-Accept: {{contentType}}
+Accept: text/plain
 
 > {%
     client.test("Request '/total' executed successfully", function () {
@@ -81,7 +80,7 @@ Accept: {{contentType}}
 ###
 
 GET {{baseUrl}}/avg_per_day
-Accept: {{contentType}}
+Accept: text/plain
 
 > {%
     client.test("Request '/avg_per_day' executed successfully", function () {
@@ -92,7 +91,7 @@ Accept: {{contentType}}
 ###
 
 GET {{baseUrl}}/first_tweet_date
-Accept: {{contentType}}
+Accept: text/plain
 
 > {%
     client.test("Request '/first_tweet_date' executed successfully", function () {
@@ -103,7 +102,7 @@ Accept: {{contentType}}
 ###
 
 GET {{baseUrl}}/time_now
-Accept: {{contentType}}
+Accept: text/plain
 
 > {%
     client.test("Request '/time_now' executed successfully", function () {
@@ -114,7 +113,7 @@ Accept: {{contentType}}
 ###
 
 GET {{baseUrl}}/data_span
-Accept: {{contentType}}
+Accept: text/plain
 
 > {%
     client.test("Request '/data_span' executed successfully", function () {
@@ -126,4 +125,4 @@ Accept: {{contentType}}
 
 ### Backfill from 9999 hours before the newest stored post (bypasses cache)
 GET {{baseUrl}}/latest?lookback=9999h
-Accept: {{contentType}}
+Accept: text/csv

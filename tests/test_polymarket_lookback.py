@@ -1,5 +1,6 @@
 """Offline coverage for explicit historical refreshes and their HTTP contract."""
 
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -61,6 +62,45 @@ def history(isolated_storage, monkeypatch):
 
     monkeypatch.setattr(pm.requests, "get", get)
     return posts, calls
+
+
+@pytest.mark.parametrize(("query", "warm_cache"), [
+    ("", False), ("", True), ("?force=true", True), ("?lookback=48h", True), ("?force=true&utc=false", True),
+])
+def test_15min_writes_each_export_once(query, warm_cache, history, monkeypatch):
+    _, calls = history
+    client = TestClient(main.app)
+    expected = {
+        Path(directory) / f"by_15min{window}{suffix}.csv": 1
+        for directory, suffix in [(sanitize.DOWNLOAD_DIR_15_ET, ""), (sanitize.DOWNLOAD_DIR_15_UTC, "_utc")]
+        for window in ("", "_recent", "_last_tue", "_last_fri")
+    }
+
+    writes = Counter()
+    save = sanitize.save_tweets_to_csv
+
+    def record_write(data, path):
+        if Path(path).name.startswith("by_15min"):
+            writes[Path(path)] += 1
+        save(data, path)
+
+    monkeypatch.setattr(sanitize, "save_tweets_to_csv", record_write)
+    if warm_cache:
+        assert client.get("/pm/total").status_code == 200
+        assert writes == expected  # Other refreshes still generate these exports.
+        calls.clear()
+        writes.clear()
+
+    response = client.get("/pm/15min" + query)
+
+    assert response.status_code == 200
+    assert len(calls) == (0 if warm_cache and not query else 1)
+    assert writes == expected
+    if "utc=false" in query:
+        selected = Path(sanitize.DOWNLOAD_DIR_15_ET) / "by_15min.csv"
+    else:
+        selected = Path(sanitize.DOWNLOAD_DIR_15_UTC) / "by_15min_utc.csv"
+    assert response.content == selected.read_bytes()
 
 
 def test_lookback_recovers_middle_gap_bypasses_cache_and_is_repeatable(history):
@@ -144,7 +184,9 @@ def test_transport_error_does_not_report_success(history, monkeypatch):
         raise requests.Timeout("provider timeout")
 
     monkeypatch.setattr(pm.requests, "get", fail)
-    assert TestClient(main.app).get("/pm/total?lookback=48h").status_code == 500
+    response = TestClient(main.app).get("/pm/hour?lookback=48h")
+    assert response.status_code == 500
+    assert response.headers["content-type"] == "text/plain; charset=utf-8"
     assert Path(db.DB_PATH).read_bytes() == before
 
 

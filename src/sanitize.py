@@ -38,19 +38,19 @@ def _snowflake_to_datetime(snowflake_id: int) -> datetime:
     return datetime.fromtimestamp(ts_s, tz=timezone.utc)
 
 
-def _timestamps_et_from_bytes(file_bytes: bytes) -> pd.Series:
-    """Parse bytes -> tz-aware America/New_York timestamps (header is guaranteed)."""
+def _timestamps_from_bytes(file_bytes: bytes, *, use_utc: bool = False) -> pd.Series:
+    """Read timestamps in the requested calendar timezone."""
     df = _read_csv_file(file_bytes)  # must expose a 'timestamp' column
     ts_utc = pd.to_datetime(df['timestamp'], utc=True, errors='coerce').dropna()
-    return ts_utc.dt.tz_convert(ET_TZ)
+    return ts_utc if use_utc else ts_utc.dt.tz_convert(ET_TZ)
 
 
 def _span_days_and_weekday_occurrences(ts: pd.Series) -> tuple[int, pd.Series]:
     if ts.empty:
         return 0, pd.Series([0] * 7, index=range(7))
     start_d = ts.min().floor('D')
-    end_d = pd.Timestamp.now(tz=ET_TZ).floor('D')
-    dr = pd.date_range(start=start_d, end=end_d, freq='D', tz=ET_TZ)
+    end_d = pd.Timestamp.now(tz=ts.dt.tz).floor('D')
+    dr = pd.date_range(start=start_d, end=end_d, freq='D')
     days_total = len(dr)
     weekday_occ = (
         pd.Series(dr.weekday, name='weekday')
@@ -113,6 +113,22 @@ def _write_dataframe(
 
 def _isoformat_series(series: pd.Series, *, timespec: str = "seconds") -> pd.Series:
     return series.map(lambda d: d.isoformat(timespec=timespec))
+
+
+def _timestamp_csv_bytes(timestamps: pd.Series) -> bytes:
+    formatted = _isoformat_series(timestamps, timespec="milliseconds")
+    return _dataframe_to_csv_bytes(pd.DataFrame({"timestamp": formatted}))
+
+
+def timestamp_export(file_bytes: bytes, *, use_utc: bool) -> bytes:
+    """Order even pre-existing cache entries by instant before applying the display timezone."""
+    frame = _read_csv_file(file_bytes)
+    timestamps = pd.to_datetime(frame["timestamp"], utc=True, format="ISO8601")
+    if not timestamps.is_monotonic_increasing:
+        timestamps = timestamps.sort_values(kind="stable")
+    if not use_utc:
+        timestamps = timestamps.dt.tz_convert(ET_TZ)
+    return _timestamp_csv_bytes(timestamps)
 
 
 def _anchor_label(anchor_weekday: int) -> str:
@@ -213,13 +229,6 @@ def _write_time_buckets(df: DataFrame, path: str, column: str) -> bytes:
     return _write_dataframe(view, path)
 
 
-def _write_time_buckets_utc_z(df: DataFrame, path: str, column: str) -> bytes:
-    """Write UTC buckets with timestamps formatted using a trailing ``Z``."""
-    view = df[[column, 'total_count']].copy()
-    view[column] = view[column].map(lambda d: d.strftime('%Y-%m-%dT%H:%M:%SZ'))
-    return _write_dataframe(view, path)
-
-
 # compare length with ids found in raw?
 def sanitize_csv_to_file(
     input_data: Union[bytes, str],
@@ -281,6 +290,8 @@ def create_clean_timestamps_csv(
     output_prefix_utc: str,
     output_prefix_cc: str,
     trim_to_months: int = 6,
+    *,
+    write_15min: bool = True,
 ) -> tuple[bytes, bytes, bytes]:
     """Persist timestamp-only CSVs (ET, UTC, and recent window) derived from sanitized data.
     
@@ -290,10 +301,6 @@ def create_clean_timestamps_csv(
 
     def _empty_csv_bytes() -> bytes:
         return _dataframe_to_csv_bytes(pd.DataFrame(columns=['timestamp']))
-
-    def _to_csv_bytes(series: pd.Series) -> bytes:
-        df_out = pd.DataFrame({'timestamp': series.map(lambda d: d.isoformat(timespec='milliseconds'))})
-        return _dataframe_to_csv_bytes(df_out)
 
     def _mask_last_n_months_et(series: pd.Series, months: int = trim_to_months) -> pd.Series:
         now_et = pd.Timestamp.now(tz=ET_TZ)
@@ -326,65 +333,61 @@ def create_clean_timestamps_csv(
     ids = ids.astype('int64')
 
     # Use helper _snowflake_to_datetime for UTC and convert to ET
-    utc_series = ids.map(_snowflake_to_datetime)
+    utc_series = ids.map(_snowflake_to_datetime).sort_values(kind="stable")
     et_series = utc_series.map(lambda d: d.astimezone(ET_TZ))
 
     # Compute last trim_to_months months mask via helper
     mask = _mask_last_n_months_et(et_series, months=trim_to_months)
 
     # Build CSV bytes
-    et_csv_bytes = _to_csv_bytes(et_series)
-    utc_csv_bytes = _to_csv_bytes(utc_series)
-    cc_csv_bytes = _to_csv_bytes(et_series[mask])
+    et_csv_bytes = _timestamp_csv_bytes(et_series)
+    utc_csv_bytes = _timestamp_csv_bytes(utc_series)
+    cc_csv_bytes = _timestamp_csv_bytes(et_series[mask])
 
     # Save all outputs
     save_tweets_to_csv(et_csv_bytes, output_path)
     save_tweets_to_csv(utc_csv_bytes, output_path_utc)
     save_tweets_to_csv(cc_csv_bytes, output_path_cc)
-    ###
-    process_by_15min(et_csv_bytes)
-    ###
+    if write_15min:
+        process_by_15min(et_csv_bytes)
     return et_csv_bytes, utc_csv_bytes, cc_csv_bytes
+
+
+def _aggregate_path(prefix: str, use_utc: bool) -> str:
+    return _resolve_csv_path(
+        prefix, default_dir=DOWNLOAD_OUTPUT_DIR, suffix="_utc" if use_utc else "",
+    )
 
 
 def process_by_date(
     file_bytes: bytes,
     output_prefix: str = "by_date",
+    use_utc: bool = False,
 ) -> bytes:
-    """Aggregate tweets per calendar day (ET), filling gaps with zero counts."""
-    path = _resolve_csv_path(output_prefix, default_dir=DOWNLOAD_OUTPUT_DIR)
-    ts = _timestamps_et_from_bytes(file_bytes)
-    if ts.empty:
-        today = pd.Timestamp.now(tz=ET_TZ).floor('D')
-        out_df = pd.DataFrame({'date_start_et': [today.isoformat()], 'total_count': [0]})
-        return _write_dataframe(out_df, path)
-
-    date_start = ts.dt.floor('D')  # ET midnight
-    end_d = pd.Timestamp.now(tz=ET_TZ).floor('D')
-    start_d = ts.min().floor('D')
-    all_days = pd.date_range(start=start_d, end=end_d, freq='D', tz=ET_TZ)
-
+    """Count calendar days through today in UTC or Eastern time."""
+    path = _aggregate_path(output_prefix, use_utc)
+    column = "date_start_utc" if use_utc else "date_start_et"
+    ts = _timestamps_from_bytes(file_bytes, use_utc=use_utc)
+    today = pd.Timestamp.now(tz=ts.dt.tz).floor("D")
+    first = today if ts.empty else ts.min().floor("D")
+    days = pd.date_range(start=first, end=today, freq="D")
     grouped = (
-        date_start.rename('date_start_et')
-        .to_frame()
-        .groupby('date_start_et')
-        .size()
-        .reindex(all_days, fill_value=0)
-        .rename_axis('date_start_et')
-        .reset_index(name='total_count')
-        .sort_values('date_start_et', kind='stable')
+        ts.dt.floor("D").value_counts()
+        .reindex(days, fill_value=0)
+        .rename_axis(column)
+        .reset_index(name="total_count")
     )
-    grouped['date_start_et'] = _isoformat_series(grouped['date_start_et'], timespec='seconds')
-    return _write_dataframe(grouped, path)
+    return _write_time_buckets(grouped, path, column)
 
 
 def process_by_hour(
     file_bytes: bytes,
     output_prefix: str = "by_hour",
+    use_utc: bool = False,
 ) -> bytes:
-    """Aggregate tweets per clock hour (ET) with normalized frequency and a daily average."""
-    path = _resolve_csv_path(output_prefix, default_dir=DOWNLOAD_OUTPUT_DIR)
-    ts = _timestamps_et_from_bytes(file_bytes)
+    """Aggregate tweets per clock hour with normalized frequency and a daily average."""
+    path = _aggregate_path(output_prefix, use_utc)
+    ts = _timestamps_from_bytes(file_bytes, use_utc=use_utc)
     hours = pd.Index(range(24), name='hour')
     counts = (
         pd.Series(ts.dt.hour, name='hour')
@@ -415,10 +418,11 @@ def process_by_hour(
 def process_by_weekday(
     file_bytes: bytes,
     output_prefix: str = "by_weekday",
+    use_utc: bool = False,
 ) -> bytes:
     """Aggregate tweets by weekday with average-per-occurrence and normalized proportions."""
-    path = _resolve_csv_path(output_prefix, default_dir=DOWNLOAD_OUTPUT_DIR)
-    ts = _timestamps_et_from_bytes(file_bytes)
+    path = _aggregate_path(output_prefix, use_utc)
+    ts = _timestamps_from_bytes(file_bytes, use_utc=use_utc)
     days_labels = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 
     # How many occurrences of each weekday in the date span (Mon=0..Sun=6)
@@ -435,7 +439,7 @@ def process_by_weekday(
     )
 
     # Average tweets per that weekday across the span (zeros included)
-    denom = weekday_occ.replace(0, pd.NA)
+    denom = weekday_occ.where(weekday_occ > 0)
     avg_per_weekday = (counts / denom).fillna(0.0)
 
     total = int(counts.sum())
@@ -474,7 +478,7 @@ def process_by_week(
         suffix += "_utc"
     path = _resolve_csv_path(output_prefix, default_dir=DOWNLOAD_OUTPUT_DIR, suffix=suffix)
     col_name = "week_start_utc" if use_utc else "week_start_et"
-    ts = _timestamps_et_from_bytes(file_bytes)
+    ts = _timestamps_from_bytes(file_bytes)
     if ts.empty:
         out_df = pd.DataFrame(columns=[col_name, 'total_count'])
         return _write_dataframe(out_df, path)
@@ -524,12 +528,16 @@ def process_by_week(
     return _write_dataframe(out_df, path)
 
 
-def _last_week_count_row(ts: pd.Series, anchor_weekday: int, now_et: pd.Timestamp) -> dict[str, object]:
+def _last_week_count_row(
+    ts: pd.Series, anchor_weekday: int, now_et: pd.Timestamp, use_utc: bool = False,
+) -> dict[str, object]:
     start = _last_weekday_noon_et(anchor_weekday, now=now_et)
     count = int(ts.loc[(ts >= start) & (ts <= now_et)].shape[0]) if not ts.empty else 0
     return {
         "weekday": WEEKDAY_LABELS[anchor_weekday],
-        "window_start_et": start.isoformat(),
+        ("window_start_utc" if use_utc else "window_start_et"): (
+            start.tz_convert("UTC") if use_utc else start
+        ).isoformat(),
         "total_count": count,
     }
 
@@ -542,7 +550,7 @@ def process_last_week_counts(
     """Return tweet counts since the most recent anchor weekday noon ET."""
     if anchor_weekday not in range(7):
         raise ValueError("anchor_weekday must be in range 0..6 (0=Mon .. 6=Sun).")
-    ts = _timestamps_et_from_bytes(file_bytes)
+    ts = _timestamps_from_bytes(file_bytes)
     now_et = pd.Timestamp.now(tz=ET_TZ)
     row = _last_week_count_row(ts, anchor_weekday, now_et)
     path: str | None = None
@@ -567,20 +575,16 @@ def _refresh_weekly_csvs_utc(file_bytes: bytes) -> None:
 def process_last_tue_fri_counts_with_weekly_refresh(
     file_bytes: bytes,
     output_prefix: str = "last_tue_fri_counts",
+    use_utc: bool = False,
 ) -> bytes:
     """Return Tue/Fri counts while refreshing weekly UTC CSVs for all anchor weekdays."""
-    parts = []
-    for anchor in (1, 4):
-        csv_bytes = process_last_week_counts(file_bytes, anchor, output_prefix=None)
-        df_part = pd.read_csv(io.BytesIO(csv_bytes))
-        parts.append(df_part)
-
-    # Refresh weekly UTC aggregates for every anchor weekday alongside the Tue/Fri counts.
+    ts = _timestamps_from_bytes(file_bytes)
+    now_et = pd.Timestamp.now(tz=ET_TZ)
+    rows = [_last_week_count_row(ts, anchor, now_et, use_utc) for anchor in (1, 4)]
+    column = "window_start_utc" if use_utc else "window_start_et"
+    out_df = pd.DataFrame(rows).sort_values(column, kind="stable")
     _refresh_weekly_csvs_utc(file_bytes)
-
-    out_df = pd.concat(parts, ignore_index=True).sort_values("window_start_et", kind="stable")
-    path = _resolve_csv_path(output_prefix, default_dir=DOWNLOAD_OUTPUT_DIR)
-    return _write_dataframe(out_df, path)
+    return _write_dataframe(out_df, _aggregate_path(output_prefix, use_utc))
 
 
 def process_by_15min_pair(
@@ -592,14 +596,14 @@ def process_by_15min_pair(
     """Write ET/UTC 15-minute counts, filling empty buckets through now by default."""
     path_et = _resolve_csv_path(output_prefix)
     path_utc = _resolve_csv_path(output_prefix_utc)
-    ts = _timestamps_et_from_bytes(file_bytes)
+    ts = _timestamps_from_bytes(file_bytes)
 
     if ts.empty:
         empty_et = pd.DataFrame(columns=['15m_bucket_start_et', 'total_count'])
         empty_utc = pd.DataFrame(columns=['15m_bucket_start_utc', 'total_count'])
         return (
             _write_dataframe(empty_et, path_et),
-            _write_time_buckets_utc_z(empty_utc, path_utc, '15m_bucket_start_utc'),
+            _write_time_buckets(empty_utc, path_utc, '15m_bucket_start_utc'),
         )
 
     bucket_start = _floor_to_minutes(ts, 15)
@@ -626,7 +630,7 @@ def process_by_15min_pair(
 
     grouped_utc = grouped.copy()
     grouped_utc['15m_bucket_start_utc'] = grouped_utc['15m_bucket_start_et'].dt.tz_convert('UTC')
-    utc_bytes = _write_time_buckets_utc_z(
+    utc_bytes = _write_time_buckets(
         grouped_utc,
         path_utc,
         '15m_bucket_start_utc',
@@ -646,6 +650,7 @@ def process_by_15min(
     output_prefix_last_fri_utc: str = "by_15min_last_fri_utc",
     include_empty: bool = True,
     months: int = 6,
+    use_utc: bool = False,
 ) -> bytes:
     """Aggregate tweets into 15-minute ET buckets plus recent and weekday-specific slices.
 
@@ -655,8 +660,7 @@ def process_by_15min(
     Also writes UTC-variant CSVs for the same buckets, with timestamps converted
     from ET (America/New_York) to UTC. Bucket boundaries are defined in ET and
     then converted to UTC, so the start of the ET series (e.g., 12:00 ET) maps
-    to its corresponding UTC instant. UTC timestamps are formatted with a
-    trailing 'Z'.
+    to its corresponding UTC instant. Return the full UTC CSV when use_utc is true.
     """
     path_full = _resolve_csv_path(output_prefix, default_dir=DOWNLOAD_DIR_15_ET)
     path_recent = _resolve_csv_path(output_prefix_recent, default_dir=DOWNLOAD_DIR_15_ET)
@@ -667,7 +671,7 @@ def process_by_15min(
     path_last_tue_utc = _resolve_csv_path(output_prefix_last_tue_utc, default_dir=DOWNLOAD_DIR_15_UTC)
     path_last_fri_utc = _resolve_csv_path(output_prefix_last_fri_utc, default_dir=DOWNLOAD_DIR_15_UTC)
 
-    ts = _timestamps_et_from_bytes(file_bytes)
+    ts = _timestamps_from_bytes(file_bytes)
 
     if ts.empty:
         # Prepare empty ET DataFrame and reuse for ET outputs
@@ -676,12 +680,12 @@ def process_by_15min(
 
         # Empty UTC schema for the four UTC outputs
         empty_utc = pd.DataFrame(columns=['15m_bucket_start_utc', 'total_count'])
-        _write_time_buckets_utc_z(empty_utc, path_full_utc, '15m_bucket_start_utc')
+        empty_bytes_utc = _write_time_buckets(empty_utc, path_full_utc, '15m_bucket_start_utc')
         for extra_path in (path_recent, path_last_tue, path_last_fri):
             save_tweets_to_csv(empty_bytes_et, extra_path)
         for extra_path in (path_recent_utc, path_last_tue_utc, path_last_fri_utc):
-            _write_time_buckets_utc_z(empty_utc, extra_path, '15m_bucket_start_utc')
-        return empty_bytes_et
+            save_tweets_to_csv(empty_bytes_utc, extra_path)
+        return empty_bytes_utc if use_utc else empty_bytes_et
 
     bucket_start = _floor_to_minutes(ts, 15)
     grouped = (
@@ -714,7 +718,7 @@ def process_by_15min(
     grouped_utc = grouped_sorted.copy()
     grouped_utc['15m_bucket_start_utc'] = grouped_utc['15m_bucket_start_et'].dt.tz_convert('UTC')
     grouped_utc = grouped_utc[['15m_bucket_start_utc', 'total_count']]
-    _write_time_buckets_utc_z(grouped_utc, path_full_utc, '15m_bucket_start_utc')
+    full_utc_bytes = _write_time_buckets(grouped_utc, path_full_utc, '15m_bucket_start_utc')
 
     # Recent window (last `months`) aligned to 15-min
     now_et = pd.Timestamp.now(tz=ET_TZ)
@@ -728,7 +732,7 @@ def process_by_15min(
     recent_utc = recent_sorted.copy()
     recent_utc['15m_bucket_start_utc'] = recent_utc['15m_bucket_start_et'].dt.tz_convert('UTC')
     recent_utc = recent_utc[['15m_bucket_start_utc', 'total_count']]
-    _write_time_buckets_utc_z(recent_utc, path_recent_utc, '15m_bucket_start_utc')
+    _write_time_buckets(recent_utc, path_recent_utc, '15m_bucket_start_utc')
 
     # Noon-to-noon week windows
     tue_start = _last_weekday_noon_et(1, now=now_et)
@@ -751,7 +755,7 @@ def process_by_15min(
                 'total_count': pd.Series([], dtype='int64')
             },
         )
-        _write_time_buckets_utc_z(empty_tue_utc, path_last_tue_utc, '15m_bucket_start_utc')
+        _write_time_buckets(empty_tue_utc, path_last_tue_utc, '15m_bucket_start_utc')
     else:
         last_tue = grouped_dt.loc[(grouped_dt['15m_bucket_start_et'] >= tue_start) &
                                   (grouped_dt['15m_bucket_start_et'] < tue_end)].copy()
@@ -761,7 +765,7 @@ def process_by_15min(
         last_tue_utc = last_tue_sorted.copy()
         last_tue_utc['15m_bucket_start_utc'] = last_tue_utc['15m_bucket_start_et'].dt.tz_convert('UTC')
         last_tue_utc = last_tue_utc[['15m_bucket_start_utc', 'total_count']]
-        _write_time_buckets_utc_z(last_tue_utc, path_last_tue_utc, '15m_bucket_start_utc')
+        _write_time_buckets(last_tue_utc, path_last_tue_utc, '15m_bucket_start_utc')
 
     # For Friday: since last Friday noon up to now, but empty if past next Friday noon
     if now_et >= fri_end:
@@ -779,7 +783,7 @@ def process_by_15min(
                 'total_count': pd.Series([], dtype='int64')
             },
         )
-        _write_time_buckets_utc_z(empty_fri_utc, path_last_fri_utc, '15m_bucket_start_utc')
+        _write_time_buckets(empty_fri_utc, path_last_fri_utc, '15m_bucket_start_utc')
     else:
         last_fri = grouped_dt.loc[grouped_dt['15m_bucket_start_et'] >= fri_start].copy()
         last_fri_sorted = last_fri.sort_values('15m_bucket_start_et', kind='stable')
@@ -788,31 +792,28 @@ def process_by_15min(
         last_fri_utc = last_fri_sorted.copy()
         last_fri_utc['15m_bucket_start_utc'] = last_fri_utc['15m_bucket_start_et'].dt.tz_convert('UTC')
         last_fri_utc = last_fri_utc[['15m_bucket_start_utc', 'total_count']]
-        _write_time_buckets_utc_z(last_fri_utc, path_last_fri_utc, '15m_bucket_start_utc')
+        _write_time_buckets(last_fri_utc, path_last_fri_utc, '15m_bucket_start_utc')
 
-    return full_csv_bytes
+    return full_utc_bytes if use_utc else full_csv_bytes
 
 
 def count_tweets(file_bytes: bytes) -> int:
     """Return the number of tweets represented by the given CSV bytes."""
-    return int(_timestamps_et_from_bytes(file_bytes).shape[0])
+    return int(_timestamps_from_bytes(file_bytes).shape[0])
 
 
 # todo if we normalize the data to a specific cutoff modify this to return the first tweet after that cutoff
 def get_first_tweet_timestamp(file_bytes: bytes) -> datetime:
     """Return the earliest tweet timestamp in ET, or NaT when no data is present."""
-    ts = _timestamps_et_from_bytes(file_bytes)
+    ts = _timestamps_from_bytes(file_bytes)
     return ts.min() if not ts.empty else pd.Timestamp("NaT", tz=ET_TZ)
 
 
-def get_average_tweets_per_day(file_bytes: bytes) -> float:
-    """Return the average tweets per day across the data coverage window."""
-    ts = _timestamps_et_from_bytes(file_bytes)
-    if ts.empty:
-        return 0.0
-    total = int(ts.shape[0])
-    span_days = max((pd.Timestamp.now(tz=ET_TZ) - ts.min()).total_seconds() / 86400.0, 1e-12)
-    return total / span_days
+def get_average_tweets_per_day(file_bytes: bytes, *, use_utc: bool = False) -> float:
+    """Use the same calendar days as the hourly averages, including partial days."""
+    ts = _timestamps_from_bytes(file_bytes, use_utc=use_utc)
+    days, _ = _span_days_and_weekday_occurrences(ts)
+    return len(ts) / days if days else 0.0
 
 
 def save_tweets_to_csv(csv_bytes: bytes, output_path: str) -> None:

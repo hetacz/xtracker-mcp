@@ -1,20 +1,24 @@
 # Telegram fallback pipeline
 
-Status: 2026-11-17
+Updated December 12, 2026
 
 ## Contract
 
-The Telegram fallback is available through both interfaces:
+The Telegram fallback has two interfaces.
 
-- HTTP: `GET /tg/fetch?n=1000&utc=false`
-- MCP: `fetch_latest_non_reply_posts_tg(n=1000, utc=false)`
+- HTTP returns the full CSV with `GET /tg/fetch?n=1000&utc=true`.
+- MCP returns typed rows with `fetch_latest_non_reply_posts_tg(n=1000, utc=true, limit=96, cursor=null)`.
+  Each row has `bucket_start` and `total_count`. The first page contains
+  the newest intervals in chronological order. Each page refetches Telegram
+  and writes all three files. If the older intervals change, restart without
+  the cursor. See the [MCP contract](ENDPOINT_CONTRACT_AUDIT.md#mcp-over-stdio).
 
-`n` is the initial number of unique Telegram-linked X posts to collect, before
+`n` ranges from 1 to 2,000 and counts unique Telegram-linked X posts before
 reply filtering. When `n` is omitted, the raw dataset contains exactly 1,000
 posts unless the source is exhausted. The aggregate normally contains fewer
 than `n` posts because replies to other users are removed afterward.
 
-The `utc` flag selects which aggregate is returned to the caller. Every refresh
+UTC is the default. Set `utc=false` to receive Eastern time. Every refresh
 writes both timezone variants regardless of that flag.
 
 ## Source and processing sequence
@@ -96,7 +100,7 @@ timestamp_ms = (int(id) >> 22) + 1288834974657
 
 That UTC instant is converted to `America/New_York`, floored to the wall-clock
 quarter hour, and counted. The UTC artifact converts the ET bucket start back to
-UTC and formats it with a trailing `Z`.
+UTC and uses the numeric offset `+00:00`.
 
 With valid post history, both aggregates include empty quarter hours through the
 current quarter hour with `total_count=0`. These are counts of downloaded,
