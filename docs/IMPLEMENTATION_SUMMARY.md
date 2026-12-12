@@ -1,5 +1,7 @@
 # Implementation Summary: UTC and CC CSV Endpoints
 
+This document records the original implementation. The unprefixed HTTP routes and MCP tools have since been retired. The usage examples below use the current Polymarket interfaces.
+
 ## Changes Made
 
 ### 1. Modified `src/sanitize.py`
@@ -65,29 +67,29 @@
 ### MCP Tools
 
 ```python
-# Get UTC CSV bytes
-utc_data = utc_csv_bytes()
+# Get UTC CSV text
+utc_data = utc_csv_bytes_pm()
 
-# Get CC CSV bytes (recent 6 months)
-cc_data = cc_csv_bytes()
+# Get CC CSV text (recent 6 months)
+cc_data = cc_csv_bytes_pm()
 ```
 
 ### HTTP Endpoints
 
 ```bash
 # Get UTC CSV
-curl http://localhost:8000/utc_csv
+curl http://localhost:8002/pm/utc_csv
 
 # Get CC CSV (recent 6 months)
-curl http://localhost:8000/cc_csv
+curl http://localhost:8002/pm/cc_csv
 ```
 
 ### Programmatic Access
 
 ```python
-from src.download import get_utc_csv, get_cc_csv
+from src.download_polymarket import get_utc_csv_pm, get_cc_csv_pm
 
-utc_bytes = get_utc_csv()
-cc_bytes = get_cc_csv()
+utc_text = get_utc_csv_pm()
+cc_text = get_cc_csv_pm()
 ```
 

@@ -242,7 +242,7 @@ Edit `tests_db/test_comprehensive_dates.py` to:
 
 - `tests_db/test_comprehensive_dates.py` - Test script
 - `main.py` - MCP server with existing API integration
-- `src/download.py` - Current xtracker.io implementation
+- `src/download_polymarket.py` - XTracker data for the `/pm/*` routes and `_pm` tools
 - `src/sanitize.py` - CSV processing logic
 
 ### Previous Documentation

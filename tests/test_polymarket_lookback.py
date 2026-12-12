@@ -109,9 +109,13 @@ def test_invalid_lookback_returns_400_without_fetching(value, isolated_storage):
     assert not Path(db.DB_PATH).exists()
 
 
-@pytest.mark.parametrize("endpoint", ["/total", "/week"])
-def test_original_export_routes_reject_unsupported_lookback(endpoint, isolated_storage):
-    assert TestClient(main.app).get(endpoint, params={"lookback": "48h"}).status_code == 400
+@pytest.mark.parametrize("endpoint", [
+    "hour", "date", "weekday", "week", "15min", "total", "avg_per_day",
+    "first_tweet_date", "time_now", "data_span", "utc_csv", "cc_csv",
+])
+def test_retired_routes_are_missing_even_with_lookback(endpoint):
+    response = TestClient(main.app).get(f"/{endpoint}?lookback=48h", follow_redirects=False)
+    assert response.status_code == 404
 
 
 @pytest.mark.parametrize("payload", [

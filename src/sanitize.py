@@ -463,7 +463,9 @@ def process_by_week(
     """Aggregate tweets per anchored week (default: Friday noon) with optional gap filling.
 
     The initial partial week (when data starts after the anchor boundary) is dropped
-    so we only report full weekly buckets. Files are written beneath downloads/output/
+    so we only report full weekly buckets. With include_empty=True, zero counts
+    extend through the current anchored week, even before its first post arrives.
+    Files are written beneath downloads/output/
     using the provided prefix with `_fri`, `_mon`, etc., and `_utc` when requested.
     """
     anchor_label = _anchor_label(anchor_weekday)
@@ -497,7 +499,7 @@ def process_by_week(
     if include_empty:
         # Build a DST-aware weekly index by iterating local-noon to next week's local-noon
         start = grouped["anchor_et"].min()
-        end = grouped["anchor_et"].max()
+        end = max(grouped["anchor_et"].max(), _last_weekday_noon_et(anchor_weekday))
         idx = [start]
         cur = start
         # Iterate until we've reached/passed the last anchor
@@ -585,9 +587,9 @@ def process_by_15min_pair(
     file_bytes: bytes,
     output_prefix: str,
     output_prefix_utc: str,
-    include_empty: bool = False,
+    include_empty: bool = True,
 ) -> tuple[bytes, bytes]:
-    """Write one ET and one UTC 15-minute aggregate for timestamp CSV bytes."""
+    """Write ET/UTC 15-minute counts, filling empty buckets through now by default."""
     path_et = _resolve_csv_path(output_prefix)
     path_utc = _resolve_csv_path(output_prefix_utc)
     ts = _timestamps_et_from_bytes(file_bytes)
@@ -642,10 +644,13 @@ def process_by_15min(
     output_prefix_recent_utc: str = "by_15min_recent_utc",
     output_prefix_last_tue_utc: str = "by_15min_last_tue_utc",
     output_prefix_last_fri_utc: str = "by_15min_last_fri_utc",
-    include_empty: bool = False,
+    include_empty: bool = True,
     months: int = 6,
 ) -> bytes:
     """Aggregate tweets into 15-minute ET buckets plus recent and weekday-specific slices.
+
+    By default, fill empty buckets through the current quarter hour, including
+    a zero-count first bucket in a newly opened Tuesday/Friday window.
 
     Also writes UTC-variant CSVs for the same buckets, with timestamps converted
     from ET (America/New_York) to UTC. Bucket boundaries are defined in ET and

@@ -172,6 +172,7 @@ def test_process_by_15min_pair_writes_et_and_utc_files(tmp_path) -> None:
         timestamps,
         output_prefix=et_prefix,
         output_prefix_utc=utc_prefix,
+        include_empty=False,
     )
 
     et = pd.read_csv(io.BytesIO(et_bytes))

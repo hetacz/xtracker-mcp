@@ -102,7 +102,7 @@ def test_15min_recent_window(monkeypatch, tmp_path, now, months, cutoff):
     ]
     input_csv = pd.DataFrame({"timestamp": buckets}).to_csv(index=False).encode()
 
-    sanitize.process_by_15min(input_csv, months=months)
+    sanitize.process_by_15min(input_csv, months=months, include_empty=False)
 
     for directory, column, suffix in (
         ("15m_et", "15m_bucket_start_et", ""),

@@ -1,6 +1,6 @@
 # Telegram fallback pipeline
 
-Status: 2026-08-27
+Status: 2026-11-17
 
 ## Contract
 
@@ -97,6 +97,11 @@ timestamp_ms = (int(id) >> 22) + 1288834974657
 That UTC instant is converted to `America/New_York`, floored to the wall-clock
 quarter hour, and counted. The UTC artifact converts the ET bucket start back to
 UTC and formats it with a trailing `Z`.
+
+With valid post history, both aggregates include empty quarter hours through the
+current quarter hour with `total_count=0`. These are counts of downloaded,
+eligible posts; a zero does not establish that the provider is up to date.
+If no eligible posts remain, the aggregates contain only their CSV headers.
 
 Outputs:
 
