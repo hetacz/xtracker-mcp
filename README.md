@@ -9,7 +9,7 @@ The FastMCP server and Starlette app expose the public `elonmusk` timeline from 
 | ---- | ------- |
 | `main.py` | Starts MCP over stdio or exposes the Starlette app with HTTP routes and `/mcp`. |
 | `src/mcp_tools.py` | Registers the 13 tools and describes when to use each one. |
-| `src/mcp_contract.py` | Defines input constraints, typed responses, paging and tool errors. |
+| `src/mcp_contract.py` | Defines input constraints, CSV file responses, typed summaries and tool errors. |
 | `src/download_polymarket.py` | Refreshes the XTracker database and cached CSVs, and serves the PM aggregations. |
 | `src/download.py` | Original standalone Python downloader, no longer exposed over HTTP or MCP. |
 | `src/storage.py` | Serializes access to the database, cached data and exports. |
@@ -51,20 +51,43 @@ WSL. Allow for Python startup time on mounted filesystems.
 
 ### MCP results and migration
 
-Both transports expose the same 13 tool names. **MCP table results changed
-from CSV strings to arrays.** Refresh the client's tool catalog with
-`tools/list` and use each tool's `inputSchema` and `outputSchema`.
-Check `result.isError` first. On success, read `result.structuredContent.result`.
-On a tool error, parse `result.content[0].text` as JSON for `code`, `message`
-and `retryable`.
+Both transports expose the same 13 tools. **Five history tools return
+only the path and metadata for a complete CSV.** Refresh the client's catalog with
+`tools/list`. After checking `result.isError`, read `result.structuredContent`.
+
+| Tools | Response |
+|---|---|
+| `tweets_by_date_grouped_pm`, `tweets_by_week_grouped_pm`, `tweets_by_15min_grouped_pm` | CSV file with interval starts and counts |
+| `utc_csv_bytes_pm`, `cc_csv_bytes_pm` | CSV file with one timestamp per post, for full or recent history |
+| `tweets_by_hour_grouped_pm`, `tweets_by_weekday_grouped_pm`, `latest_counts_pm` | JSON array in `result` |
+| All other tools | Single number or timestamp in `result` |
+
+File responses contain `path`, `rows` (excluding the header), `columns`,
+`timezone`, `source` and `updated_at`. Open the absolute path on the **server's
+filesystem**. A Windows server returns a Windows path. Files under
+`downloads/mcp/` are replaced on the next file export with the same tool,
+timezone and weekly anchor. Copy the file to keep a particular version.
+
+For example, to analyze the full 15-minute history with a local Python client,
+read the CSV directly.
+
+```python
+import pandas as pd
+
+reply = await session.call_tool("tweets_by_15min_grouped_pm", {})
+if reply.isError:
+    raise RuntimeError(reply.content[0].text)
+counts = pd.read_csv(reply.structuredContent["path"])
+```
+
+Remove `inline`, `limit` and `cursor` from existing calls. These arguments
+now return `invalid_arguments`. Clients without access to the server's
+filesystem can download the CSV through the corresponding HTTP data route.
 
 - Use `latest_counts_pm` for current Tuesday and Friday windows. Select
   the row by `weekday`. The two windows overlap.
-- The five tools with `limit` return up to 96 rows by default, newest page
-  first and oldest row first within each page. Set `limit` from 1 to 200.
-  Pass `next_cursor` back as `cursor` until it is null. Keep filters fixed.
-- The two `*_csv_bytes_pm` tools now return arrays of timestamp strings.
-  Use the HTTP endpoints for full CSV downloads.
+- On a tool error, parse `result.content[0].text` as JSON for `code`,
+  `message` and `retryable`.
 - Calls other than `iso_time_now_pm` can write files. `updated_at` records
   the local source file's modification time. XTracker cache entries can
   be reused for five minutes.

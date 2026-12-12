@@ -4,6 +4,7 @@ import asyncio
 import csv
 import json
 from datetime import datetime, timezone
+from pathlib import Path
 
 import jsonschema
 import pandas as pd
@@ -64,7 +65,7 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(pm, "datetime", Clock)
     monkeypatch.setattr(mcp_tools, "datetime", Clock)
     monkeypatch.setattr(sanitize.pd, "Timestamp", FrozenTimestamp)
-    for name in ("DOWNLOAD_OUTPUT_DIR", "DOWNLOAD_DIR_15_ET", "DOWNLOAD_DIR_15_UTC"):
+    for name in ("DOWNLOAD_DIR", "DOWNLOAD_OUTPUT_DIR", "DOWNLOAD_DIR_15_ET", "DOWNLOAD_DIR_15_UTC"):
         monkeypatch.setattr(sanitize, name, str(tmp_path / name))
     return TestClient(main.app)
 
@@ -82,26 +83,26 @@ def _mcp_data(tool, **arguments):
 
 def _check_mcp_table(path, tool, expected, utc):
     arguments = {} if utc else {"utc": False}
-    page = _mcp_data(tool, **arguments)
-    assert page["timezone"] == ("UTC" if utc else "America/New_York")
-    assert page["source"] == "xtracker"
-    rows = page["result"]
-    while page.get("next_cursor"):
-        page = _mcp_data(tool, cursor=page["next_cursor"], **arguments)
-        rows = page["result"] + rows
+    data = _mcp_data(tool, **arguments)
+    assert data["timezone"] == ("UTC" if utc else "America/New_York")
+    assert data["source"] == "xtracker"
+    if path in {"/pm/date", "/pm/week", "/pm/15min", "/pm/utc_csv", "/pm/cc_csv"}:
+        csv_path = Path(data["path"])
+        assert csv_path.is_absolute() and csv_path.suffix == ".csv"
+        assert csv_path.read_bytes() == expected.encode()
+        assert data["columns"] == expected.splitlines()[0].split(",")
+        assert data["rows"] == len(expected.splitlines()) - 1
+        assert "result" not in data and "next_cursor" not in data
+        return
 
+    rows = data["result"]
     csv_rows = list(csv.DictReader(expected.splitlines()))
     assert len(rows) == len(csv_rows)
-    if "total_rows" in page:
-        assert len(rows) == page["total_rows"]
     for row, item in zip(rows, csv_rows, strict=True):
-        if path in ("/pm/cc_csv", "/pm/utc_csv"):
-            assert row == item["timestamp"]
-            continue
         converted = {}
         for key, value in item.items():
             if key.endswith(("_utc", "_et")):
-                key = "window_start" if path == "/pm/latest" else "bucket_start"
+                key = "window_start"
             if key in ("hour", "total_count"):
                 value = int(value)
             if key in ("avg", "normalized"):
@@ -199,12 +200,3 @@ def test_invalid_queries_return_plain_text(client, path):
     assert response.status_code == 400
     assert response.headers["content-type"] == "text/plain; charset=utf-8"
     assert response.text.startswith("invalid query:")
-
-
-def test_mcp_timestamp_exports_describe_timestamp_arrays():
-    tools = {tool.name: tool for tool in asyncio.run(main.mcp.list_tools())}
-    for name in ("utc_csv_bytes_pm", "cc_csv_bytes_pm"):
-        tool = tools[name]
-        schema = tool.outputSchema["properties"]["result"]
-        assert schema["type"] == "array"
-        assert schema["items"]["format"] == "date-time"

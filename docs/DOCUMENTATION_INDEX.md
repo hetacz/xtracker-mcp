@@ -14,7 +14,7 @@ All documentation files have been recreated and are ready for use.
 
 ### [Current endpoint contracts](ENDPOINT_CONTRACT_AUDIT.md)
 
-- HTTP routes, MCP schemas, paging, file writes and lock timeouts
+- HTTP routes, MCP schemas, CSV exports, file writes and lock timeouts
 
 ### [Disabled Telegram fallback](TELEGRAM_FALLBACK.md)
 

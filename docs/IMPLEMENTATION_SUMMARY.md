@@ -66,19 +66,19 @@ This document records the original implementation. The unprefixed HTTP routes an
 
 ### MCP Tools
 
-With an initialized Python MCP client session, read the newest timestamp
-page as an array. The tool names retain their original CSV suffix.
+With an initialized Python MCP client session, call either tool with
+`{}` to get the full CSV path and row count. Read the file locally for analysis.
 
 ```python
 for name in ("utc_csv_bytes_pm", "cc_csv_bytes_pm"):
-    reply = await session.call_tool(name, {"limit": 96})
+    reply = await session.call_tool(name, {})
     if reply.isError:
         raise RuntimeError(reply.content[0].text)
-    timestamps = reply.structuredContent["result"]
-    older_page = reply.structuredContent["next_cursor"]
+    csv_path = reply.structuredContent["path"]
+    post_count = reply.structuredContent["rows"]
 ```
 
-See the [MCP contract](ENDPOINT_CONTRACT_AUDIT.md#mcp-over-stdio) for paging
+See the [MCP contract](ENDPOINT_CONTRACT_AUDIT.md#mcp-over-stdio) for file metadata
 and error handling.
 
 ### HTTP Endpoints

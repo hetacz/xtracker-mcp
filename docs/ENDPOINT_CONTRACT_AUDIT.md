@@ -28,7 +28,7 @@ Timestamps use ISO 8601 numeric offsets (`+00:00`, `-04:00`, `-05:00`).
 
 HTTP returns `text/csv`. Counts below describe the complete HTTP responses
 excluding the header. See the
-[MCP response shapes](#mcp-response-shapes) for typed results and paging.
+[MCP response shapes](#mcp-response-shapes) for file paths and summaries.
 
 | GET route | Default CSV header | Rows | MCP tool |
 |---|---|---:|---|
@@ -66,7 +66,7 @@ elapsed seconds advance between calls. Offline comparisons use a fixed clock.
 - `POST /mcp` accepted JSON-RPC with `Accept: application/json, text/event-stream`.
   Initialization negotiated protocol `2025-06-18`. The client reused the
   `Mcp-Session-Id` header, sent the initialized notification, listed tools and called all
-  13 PM tools. Results included text and a typed `structuredContent.result`.
+  13 PM tools. The original check predates the change to CSV paths.
 - `GET /mcp` without accepting `text/event-stream` returned HTTP 406 with a
   JSON-RPC error. The MCP transport retains its own response formats.
 - All 12 retired unprefixed XTracker routes returned HTTP 404 without redirects.
@@ -110,52 +110,42 @@ and file-write hints. Streamable HTTP exposes the same contracts.
 
 ### MCP response shapes
 
-**Migration for CSV clients.** The 13 PM tools retain their names. Eight table
-tools now return typed JSON arrays in `result.structuredContent.result`.
-Refresh the tool catalog and remove CSV parsing from MCP callers. HTTP
-data routes still provide full CSV exports. The two `*_csv_bytes_pm` names
-remain for compatibility.
+**Migration for clients reading history.** Five tools return only a file
+reference and metadata. Refresh the catalog with `tools/list` and remove
+`inline`, `limit` and `cursor` from calls. Clients without server filesystem
+access can download the CSV through the corresponding HTTP data route.
 
-Check the JSON-RPC reply's `result.isError` first. The table describes the
-inner `result` field of the success object. All tools except the server clock
+Check the JSON-RPC reply's `result.isError` first. On success, read
+`result.structuredContent`. All tools except the server clock
 also report `source` (`xtracker`), `timezone` (`UTC` or
 `America/New_York`) and `updated_at`. That timestamp records the local
 source file's modification time or null when unavailable. The cache can be
 newer than the last observed post. Coverage can be incomplete.
 
-| MCP tool | Inner result | Paged |
+| MCP tool | Contents | Returned as |
 |---|---|---|
-| `tweets_by_hour_grouped_pm` | 24 objects with `hour` (0–23), `total_count`, `avg`, `normalized` | No |
-| `tweets_by_weekday_grouped_pm` | Seven objects with `day` (Monday–Sunday), `total_count`, `avg`, `normalized` | No |
-| `latest_counts_pm` | Two objects with `weekday`, `window_start`, `total_count`. The two windows overlap. | No |
-| `tweets_by_date_grouped_pm`, `tweets_by_week_grouped_pm` | Objects with `bucket_start` and `total_count` | Yes |
-| `tweets_by_15min_grouped_pm` | Objects with `bucket_start` and `total_count` | Yes |
-| `utc_csv_bytes_pm`, `cc_csv_bytes_pm` | Timestamp strings at millisecond precision, one per post | Yes |
-| `total_tweet_count_pm`, `data_timespan_pm` | Integer post count or elapsed seconds | No |
-| `avg_tweets_per_day_pm` | Number of posts per inclusive calendar day | No |
-| `iso_first_tweet_date_pm`, `iso_time_now_pm` | ISO 8601 timestamp string with numeric offset | No |
+| `tweets_by_hour_grouped_pm` | 24 objects with `hour` (0–23), `total_count`, `avg`, `normalized` | Inline |
+| `tweets_by_weekday_grouped_pm` | Seven objects with `day` (Monday–Sunday), `total_count`, `avg`, `normalized` | Inline |
+| `latest_counts_pm` | Two objects with `weekday`, `window_start`, `total_count`. The two windows overlap. | Inline |
+| `tweets_by_date_grouped_pm`, `tweets_by_week_grouped_pm` | Daily or weekly interval start and `total_count` | CSV path |
+| `tweets_by_15min_grouped_pm` | Quarter-hour interval start and `total_count` | CSV path |
+| `utc_csv_bytes_pm`, `cc_csv_bytes_pm` | Timestamp strings at millisecond precision, one per post | CSV path |
+| `total_tweet_count_pm`, `data_timespan_pm` | Integer post count or elapsed seconds | Inline |
+| `avg_tweets_per_day_pm` | Number of posts per inclusive calendar day | Inline |
+| `iso_first_tweet_date_pm`, `iso_time_now_pm` | ISO 8601 timestamp string with numeric offset | Inline |
 
-The numeric columns match the HTTP definitions below. MCP field names stay
-the same in either timezone. Use JSON booleans for `utc` and integers for
-`anchor` (0–6) and `limit` (1–200). Extra keys are rejected.
-MCP has no `force` or `lookback` arguments.
+File responses add `path`, `rows` and `columns` directly to `structuredContent`.
+The absolute path belongs to the server's filesystem. The CSV has the same
+header and row order as the corresponding HTTP response for the same data,
+parameters and time. The row count excludes the header. Each export replaces
+the file for that tool, time zone and weekly anchor under `downloads/mcp/`.
+For example, the default weekly export is `week_4_utc.csv`. Clients that need
+a permanent copy should save it separately.
 
-### MCP paging and freshness
-
-- A paged result contains `total_rows` for the whole series and `next_cursor`
-  for older rows. Omit `cursor` to get the newest page. Each page is sorted
-  oldest first, with 96 rows by default. Prepend each earlier page when
-  reassembling a chronological series. Stop when `next_cursor` is null.
-- Pass the returned token unchanged as `cursor` with the same tool, timezone
-  and anchor. You may change `limit`. The token checks
-  the remaining older rows. Newer posts can arrive without shifting the
-  page boundary. Duplicate timestamps are preserved across pages.
-- Paging bounds the reply. Each call still processes the complete series
-  and can write files. PM uses its five-minute cache.
-- In the 07:26 UTC check, the default 15-minute response returned 96 of
-  92,868 buckets in **15,661 bytes** over stdio. The previous all-history
-  response used 5,386,650 bytes. The next page ended exactly one quarter
-  hour before the first page began.
+Small summaries and single values appear in `structuredContent.result`.
+Use a JSON boolean for `utc` and an integer for `anchor` (0–6). Extra keys
+are rejected before file or network access. MCP has no `force` or `lookback`
+arguments.
 
 ### MCP tool errors
 
@@ -170,7 +160,6 @@ payload on both transports.
 | Code | Client action |
 |---|---|
 | `invalid_arguments` | Correct the input using `tools/list`. Schema validation runs before fetching. |
-| `stale_cursor` | Restart the query without the cursor. The filters or older rows changed. |
 | `no_data` | No first post is available to calculate the first date or elapsed time. |
 | `upstream_error` | Retry the source refresh later. Sets `retryable` to true. |
 | `storage_busy` | Another data operation held the lock for the entire wait. Retry later. Sets `retryable` to true. |
@@ -351,9 +340,17 @@ an additional write to `historic/elonmusk_db.csv`.
 UTC summary filenames end in `_utc.csv` under `downloads/output/`. Eastern
 summaries retain the unsuffixed names. Older unordered timestamp caches are
 sorted in memory on read. Refreshes persist sorted timestamp files. MCP tools
-use the same data pipeline and lock.
+use the same data pipeline and lock. In addition to the writes listed above,
+each file response publishes one complete CSV under `downloads/mcp/`, even
+on a cache hit. This export leaves the source cache's modification time unchanged.
 
 ## Verification and remaining risk
+
+A Windows stdio check with a temporary copy of the timestamp caches verified
+all five file exports. The 15-minute CSV held 92,927 rows (2,695,003 bytes).
+The serialized MCP result was 658 bytes, including both text and structured
+metadata. Its size depends on the path length. All five tools rejected
+`inline=true` with `invalid_arguments`.
 
 The audit derived timestamps independently from stored X post IDs, compared
 all hourly, weekday, daily and quarter-hour counts, and checked both Tuesday
@@ -363,10 +360,11 @@ in the real data examined.**
 
 The six findings from the earlier audit are resolved for valid data. The tests check
 the HTTP media types, timestamp ordering, UTC selection, calendar averages,
-MCP descriptions and numeric offsets. Windows and WSL each passed **203 offline
-tests** with five live checks excluded. Coverage includes input bounds, HTTP and MCP
-parity, schema validation, page continuity, malformed input, concurrent writers,
-lock timeouts and error recovery. A separate check on the mounted checkout
+MCP descriptions and numeric offsets. Before the change to CSV paths, Windows and
+WSL each passed **203 offline tests** with five live checks excluded. That run
+covered input bounds, HTTP and MCP parity, schema validation, page continuity,
+malformed input, concurrent writers, lock timeouts and error recovery.
+A separate check on the mounted checkout
 confirmed that a lock held by Windows excluded WSL and vice versa.
 
 ### Backfilled timestamps and precision
@@ -395,7 +393,7 @@ checked from repository history.
 
 The HTTP timestamp exporters and the new MCP tools handle invalid
 timestamps differently. MCP validates the complete selected timestamp cache
-before aggregating or paging, including rows outside the requested page.
+before aggregating or exporting.
 
 | Injected value | HTTP result for a valid request | MCP result |
 |---|---|---|
