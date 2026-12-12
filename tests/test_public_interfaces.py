@@ -19,7 +19,13 @@ def test_health_and_mcp_transport_remain_available():
     assert client.get("/pm/time_now").status_code == 200
 
 
-def test_mcp_lists_only_polymarket_and_telegram_tools():
+def test_telegram_fallback_is_disabled():
+    assert TestClient(main.app).get("/tg/fetch").status_code == 404
+    response = asyncio.run(main.mcp.call_tool("fetch_latest_non_reply_posts_tg", {}))
+    assert response.isError and json.loads(response.content[0].text)["code"] == "invalid_arguments"
+
+
+def test_mcp_lists_only_polymarket_tools():
     tools = asyncio.run(main.mcp.list_tools())
     assert {tool.name for tool in tools} == {
         "tweets_by_hour_grouped_pm", "tweets_by_date_grouped_pm",
@@ -27,7 +33,6 @@ def test_mcp_lists_only_polymarket_and_telegram_tools():
         "tweets_by_15min_grouped_pm", "latest_counts_pm", "total_tweet_count_pm",
         "avg_tweets_per_day_pm", "iso_first_tweet_date_pm", "iso_time_now_pm",
         "data_timespan_pm", "utc_csv_bytes_pm", "cc_csv_bytes_pm",
-        "fetch_latest_non_reply_posts_tg",
     }
 
 

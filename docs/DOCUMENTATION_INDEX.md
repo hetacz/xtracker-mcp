@@ -12,9 +12,13 @@ All documentation files have been recreated and are ready for use.
 
 ## Current feature documentation
 
-### `TELEGRAM_FALLBACK.md`
+### [Current endpoint contracts](ENDPOINT_CONTRACT_AUDIT.md)
 
-- `/tg/fetch` and MCP parameter contract
+- HTTP routes, MCP schemas, paging, file writes and lock timeouts
+
+### [Disabled Telegram fallback](TELEGRAM_FALLBACK.md)
+
+- Previous `/tg/fetch` and MCP parameter contract
 - Exact pre-filter `n=1000` behavior
 - Raw Telegram metadata schema
 - External-reply removal and self-reply retention

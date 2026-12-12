@@ -2,17 +2,18 @@
 
 The FastMCP server and Starlette app expose the public `elonmusk` timeline from [Polymarket XTracker](https://xtracker.polymarket.com) as HTTP CSV exports, summary statistics and typed MCP results.
 
-**Migrating clients** — The 12 unprefixed XTracker routes now return HTTP 404. Add `/pm` before the path (for example, `/week` becomes `/pm/week`) and append `_pm` to the corresponding MCP tool names. The PM pipeline uses its own stored history and cache, so counts can differ from the original exports. The health check at `/`, MCP transport at `/mcp`, and Telegram fallback at `/tg/fetch` remain available.
+**Migrating clients** — The 12 unprefixed XTracker routes now return HTTP 404. Add `/pm` before the path (for example, `/week` becomes `/pm/week`) and append `_pm` to the corresponding MCP tool names. The PM pipeline uses its own stored history and cache, so counts can differ from the original exports. The health check at `/` and MCP transport at `/mcp` remain available. The [Telegram fallback](docs/TELEGRAM_FALLBACK.md) is disabled for both HTTP and MCP.
 
 ## Repository layout
 | Path | Purpose |
 | ---- | ------- |
 | `main.py` | Starts MCP over stdio or exposes the Starlette app with HTTP routes and `/mcp`. |
-| `src/mcp_tools.py` | Registers the 14 tools and describes when to use each one. |
+| `src/mcp_tools.py` | Registers the 13 tools and describes when to use each one. |
 | `src/mcp_contract.py` | Defines input constraints, typed responses, paging and tool errors. |
 | `src/download_polymarket.py` | Refreshes the XTracker database and cached CSVs, and serves the PM aggregations. |
 | `src/download.py` | Original standalone Python downloader, no longer exposed over HTTP or MCP. |
-| `src/download_tg.py` | Fetches a fixed total of recent posts from public `@elonalert`, filters external replies, and writes raw plus paired ET/UTC 15-minute CSVs. |
+| `src/storage.py` | Serializes access to the database, cached data and exports. |
+| `src/download_tg.py` | Standalone Telegram fallback, currently disconnected from HTTP and MCP. |
 | `src/sanitize.py` | Shared timestamp flooring, DST-aware bucket alignment, and aggregation utilities. |
 | `downloads/` | Cached CSV artifacts; large ad-hoc exports should stay untracked. |
 | `test_main.http` | Ready-to-use HTTPie/VSCode REST client snippets to poke each endpoint manually. |
@@ -20,7 +21,7 @@ The FastMCP server and Starlette app expose the public `elonmusk` timeline from 
 ## Getting started
 1. Install dependencies with `uv sync` (creates `.venv/` respecting `pyproject.toml` and `uv.lock`).
 2. Activate the virtual environment (`source .venv/bin/activate`) or prefix commands with `uv run`.
-3. No credentials are required for Polymarket XTracker or public Telegram.
+3. No credentials are required for Polymarket XTracker.
 
 ## Running the services
 
@@ -50,7 +51,7 @@ WSL. Allow for Python startup time on mounted filesystems.
 
 ### MCP results and migration
 
-Both transports expose the same 14 tool names. **MCP table results changed
+Both transports expose the same 13 tool names. **MCP table results changed
 from CSV strings to arrays.** Refresh the client's tool catalog with
 `tools/list` and use each tool's `inputSchema` and `outputSchema`.
 Check `result.isError` first. On success, read `result.structuredContent.result`.
@@ -59,14 +60,14 @@ and `retryable`.
 
 - Use `latest_counts_pm` for current Tuesday and Friday windows. Select
   the row by `weekday`. The two windows overlap.
-- The six tools with `limit` return up to 96 rows by default, newest page
+- The five tools with `limit` return up to 96 rows by default, newest page
   first and oldest row first within each page. Set `limit` from 1 to 200.
   Pass `next_cursor` back as `cursor` until it is null. Keep filters fixed.
 - The two `*_csv_bytes_pm` tools now return arrays of timestamp strings.
   Use the HTTP endpoints for full CSV downloads.
 - Calls other than `iso_time_now_pm` can write files. `updated_at` records
   the local source file's modification time. XTracker cache entries can
-  be reused for five minutes. Telegram fetches on every page.
+  be reused for five minutes.
 
 See the [contract audit](docs/ENDPOINT_CONTRACT_AUDIT.md#mcp-over-stdio)
 for examples, field definitions, errors and file writes.
@@ -87,7 +88,8 @@ Both HTTP timestamp exports run from oldest to newest by absolute time, includin
 during the repeated hour at the end of daylight saving time. Posts that share
 a timestamp have separate rows. The last data row is the newest post in the
 export. A cache hit sorts older, unordered exports in memory. A refresh also
-writes the timestamp files in chronological order.
+writes the timestamp files in chronological order. The database keeps insertion
+order, so backfilled posts can appear after more recent posts there.
 
 ## Time zones
 
@@ -103,7 +105,7 @@ return 400.
 | `/pm/date` | Counts from midnight to midnight in the selected timezone. Returns `date_start_utc` or `date_start_et`. |
 | `/pm/week` | Returns `week_start_utc` or `week_start_et`. Weeks still begin at noon Eastern on the selected weekday (`a=1` Tuesday, `a=4` Friday by default). |
 | `/pm/latest` | Returns `window_start_utc` or `window_start_et` for the same Tuesday and Friday noon Eastern windows. |
-| `/pm/15min`, `/tg/fetch` | Returns `15m_bucket_start_utc` or `15m_bucket_start_et`. Both files are written on each call. |
+| `/pm/15min` | Returns `15m_bucket_start_utc` or `15m_bucket_start_et`. Both files are written on each call. |
 | `/pm/first_tweet_date`, `/pm/time_now` | Returns the first post time or the current time in the selected timezone. |
 | `/pm/utc_csv`, `/pm/cc_csv` | Returns a single `timestamp` column. The full history and recent six-month selection keep the same posts in either timezone. |
 
@@ -123,10 +125,6 @@ when post data comes from the five-minute cache. A zero means no downloaded
 posts in that interval. Weekly counts omit the initial partial week. Weekly
 and 15-minute exports with no usable history remain header-only. Use
 `force=true` to refresh XTracker data.
-
-The TG fallback saves up to `n` total Telegram-linked posts, including replies, and all available source metadata to `downloads/15m/tg/raw_elonmusk_tg.csv` (`n=1000` when omitted). It then excludes replies to other users while retaining self-replies before refreshing `downloads/15m/tg/elonmusk_tg.csv` and `downloads/15m/tg/elonmusk_tg_utc.csv`, so the aggregates normally contain fewer than `n` posts. In `@elonalert`, a blank reply target denotes a self-reply; an explicit `elonmusk` target is also retained. The raw file records `included_in_15m` and `filter_reason` for auditability alongside tweet text/type, timestamps, alert delay, source links, and canonical Telegram/X URLs. HTML response bodies are not retained. The `utc` flag only selects which aggregate the HTTP route or paged MCP tool returns.
-
-See [Telegram fallback pipeline](docs/TELEGRAM_FALLBACK.md) for the complete source, filtering, bucketing, schema, and comparison contract.
 
 ## Backfilling older XTracker posts
 
@@ -159,8 +157,23 @@ successful refresh from old data.
 - Keep sanitizing logic in helpers (usually in `src/sanitize.py`) to stay unit-testable.
 - When adding new aggregates, pair them with fixtures plus malformed-input coverage under `tests/` and verify via `uv run pytest`.
 
-## File locking requirement
-CSV refreshes write into `downloads/` while HTTP/MCP requests may read the same files. The current pipeline assumes serialized execution; simultaneous invocations (e.g., a cron refresh overlapping with live requests) can corrupt the CSVs mid-write. Before deploying into anything multi-tenant or scheduling overlapping runs, introduce a file-locking mechanism—`fasteners.InterProcessLock`, `fcntl`, or an OS-specific lock file—to guard every read-modify-write cycle in `src/download.py` and `src/download_polymarket.py`. Until locking lands, avoid running multiple writers in parallel and prefer staging updates via a single process.
+## Shared data lock
+
+XT runs one data operation at a time per checkout, from the cache check
+through the final export. HTTP, MCP over HTTP, stdio and the database updater
+share the same lock, including across Windows and WSL. The health check,
+clock and tool discovery can run while the lock is held.
+
+A caller waits up to 30 seconds. On timeout, retry later. HTTP returns
+`503` with `Retry-After: 1`. MCP returns `storage_busy` with `retryable: true`.
+Restart older XT processes to pick up locking. Pause manual edits and
+external scripts that write these files while XT is running.
+
+XT creates the empty directory `historic/.xt.lock` atomically and removes it
+on success or exception. A forced shutdown can leave the directory behind.
+If all XT workers and updaters for this checkout have stopped on **both**
+Windows and WSL, remove the empty directory with `rmdir historic/.xt.lock`
+before restarting. Never remove an active lock based on its age.
 
 ## Testing
 `uv run pytest` runs the offline unit and local-database suites. Live Polymarket

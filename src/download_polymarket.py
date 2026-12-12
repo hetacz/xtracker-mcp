@@ -31,6 +31,8 @@ from src.sanitize import (
     timestamp_export,
 )
 
+from src.storage import data_lock
+
 logger = logging.getLogger(__name__)
 
 # Polymarket API endpoint
@@ -161,6 +163,7 @@ def fetch_tweets_from_api(
         raise XTrackerFetchError("Failed to fetch posts from XTracker") from e
 
 
+@data_lock()
 def fetch_and_update_database(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
@@ -211,6 +214,7 @@ def fetch_and_update_database(
     return total, added
 
 
+@data_lock()
 def _download_all_pm(
     force: bool = False,
     lookback_hours: int | None = None,
@@ -275,6 +279,7 @@ def _download_pm(force: bool = False, lookback_hours: int | None = None) -> byte
 
 # Mirror all the endpoint functions from download.py
 
+@data_lock()
 def get_tweets_by_hour_pm(
     force: bool = False, lookback_hours: int | None = None, *, use_utc: bool = True,
 ) -> str:
@@ -282,6 +287,7 @@ def get_tweets_by_hour_pm(
     return process_by_hour(_download_pm(force, lookback_hours), use_utc=use_utc).decode(ENCODING)
 
 
+@data_lock()
 def get_tweets_by_date_pm(
     force: bool = False, lookback_hours: int | None = None, *, use_utc: bool = True,
 ) -> str:
@@ -289,6 +295,7 @@ def get_tweets_by_date_pm(
     return process_by_date(_download_pm(force, lookback_hours), use_utc=use_utc).decode(ENCODING)
 
 
+@data_lock()
 def get_tweets_by_weekday_pm(
     force: bool = False, lookback_hours: int | None = None, *, use_utc: bool = True,
 ) -> str:
@@ -302,6 +309,7 @@ def _anchor_from_param(anchor: int) -> int:
     return anchor
 
 
+@data_lock()
 def get_tweets_by_week_pm(
     anchor: int = 4,
     use_utc: bool = True,
@@ -317,6 +325,7 @@ def get_tweets_by_week_pm(
     ).decode(ENCODING)
 
 
+@data_lock()
 def get_latest_counts_pm(
     force: bool = False, lookback_hours: int | None = None, *, use_utc: bool = True,
 ) -> str:
@@ -326,6 +335,7 @@ def get_latest_counts_pm(
     ).decode(ENCODING)
 
 
+@data_lock()
 def get_tweets_by_15min_pm(
     force: bool = False, lookback_hours: int | None = None, *, use_utc: bool = True,
 ) -> str:
@@ -335,11 +345,13 @@ def get_tweets_by_15min_pm(
     return process_by_15min(clean_bytes, use_utc=use_utc).decode(ENCODING)
 
 
+@data_lock()
 def get_total_tweets_pm(force: bool = False, lookback_hours: int | None = None) -> int:
     """Return the total number of tweets from Polymarket data."""
     return count_tweets(_download_pm(force, lookback_hours))
 
 
+@data_lock()
 def get_avg_per_day_pm(
     force: bool = False, lookback_hours: int | None = None, *, use_utc: bool = True,
 ) -> float:
@@ -347,6 +359,7 @@ def get_avg_per_day_pm(
     return get_average_tweets_per_day(_download_pm(force, lookback_hours), use_utc=use_utc)
 
 
+@data_lock()
 def get_first_tweet_date_pm(
     force: bool = False, lookback_hours: int | None = None, *, use_utc: bool = True,
 ) -> str:
@@ -360,6 +373,7 @@ def get_time_now_pm(*, use_utc: bool = True) -> str:
     return datetime.now(timezone.utc if use_utc else ET_TZ).isoformat()
 
 
+@data_lock()
 def get_data_range_pm(force: bool = False, lookback_hours: int | None = None) -> int:
     """Return the elapsed seconds between the first tweet and now (ET)."""
     first_tweet = get_first_tweet_timestamp(
@@ -369,6 +383,7 @@ def get_data_range_pm(force: bool = False, lookback_hours: int | None = None) ->
     return int((now_et - first_tweet).total_seconds())
 
 
+@data_lock()
 def get_utc_csv_pm(
     force: bool = False, lookback_hours: int | None = None, *, use_utc: bool = True,
 ) -> str:
@@ -377,6 +392,7 @@ def get_utc_csv_pm(
     return timestamp_export(utc_bytes, use_utc=use_utc).decode(ENCODING)
 
 
+@data_lock()
 def get_cc_csv_pm(
     force: bool = False, lookback_hours: int | None = None, *, use_utc: bool = True,
 ) -> str:

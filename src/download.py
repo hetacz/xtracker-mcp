@@ -12,6 +12,8 @@ from src.sanitize import (
     sanitize_csv_to_file, save_tweets_to_csv,
 )
 
+from src.storage import data_lock
+
 logger = logging.getLogger(__name__)
 
 RAW_PATH = os.path.join(DOWNLOAD_DIR_MAIN, 'raw_elonmusk.csv')
@@ -34,6 +36,7 @@ def _check_modify_date(path: str, modify_date: float = 300) -> bool:
     )
 
 
+@data_lock()
 def _download_all(force: bool = False) -> tuple[bytes, bytes, bytes]:
     """
     Download the full Elon Musk tweet CSV if local files are fresh; otherwise fetch from API.
@@ -85,14 +88,17 @@ def _download(force: bool = False) -> bytes:
     return clean_bytes
 
 
+@data_lock()
 def get_tweets_by_hour(force: bool = False) -> str:
     return process_by_hour(_download(force)).decode(ENCODING)
 
 
+@data_lock()
 def get_tweets_by_date(force: bool = False) -> str:
     return process_by_date(_download(force)).decode(ENCODING)
 
 
+@data_lock()
 def get_tweets_by_weekday(force: bool = False) -> str:
     return process_by_weekday(_download(force)).decode(ENCODING)
 
@@ -103,23 +109,28 @@ def _anchor_from_param(anchor: int) -> int:
     return anchor
 
 
+@data_lock()
 def get_tweets_by_week(anchor: int = 4, use_utc: bool = False, force: bool = False) -> str:
     anchor = _anchor_from_param(anchor)
     return process_by_week(_download(force), anchor_weekday=anchor, use_utc=use_utc).decode(ENCODING)
 
 
+@data_lock()
 def get_tweets_by_15min(force: bool = False) -> str:
     return process_by_15min(_download(force)).decode(ENCODING)
 
 
+@data_lock()
 def get_total_tweets(force: bool = False) -> int:
     return count_tweets(_download(force))
 
 
+@data_lock()
 def get_avg_per_day(force: bool = False) -> float:
     return get_average_tweets_per_day(_download(force))
 
 
+@data_lock()
 def get_first_tweet_date(force: bool = False) -> str:
     dt = get_first_tweet_timestamp(_download(force)).astimezone(pytz.timezone('America/New_York'))
     return dt.isoformat()
@@ -130,18 +141,21 @@ def get_time_now() -> str:
     return datetime.now(pytz.timezone('America/New_York')).isoformat()
 
 
+@data_lock()
 def get_data_range(force: bool = False) -> int:
     first_tweet = get_first_tweet_timestamp(_download(force)).astimezone(pytz.timezone('America/New_York'))
     now_et = datetime.now(pytz.timezone('America/New_York'))
     return int((now_et - first_tweet).total_seconds())
 
 
+@data_lock()
 def get_utc_csv(force: bool = False) -> str:
     """Return the utc_elonmusk.csv file as bytes."""
     _, utc_bytes, _ = _download_all(force)
     return utc_bytes.decode(ENCODING)
 
 
+@data_lock()
 def get_cc_csv(force: bool = False) -> str:
     """Return the cc_elonmusk.csv file as bytes (recent 6 months)."""
     _, _, cc_bytes = _download_all(force)

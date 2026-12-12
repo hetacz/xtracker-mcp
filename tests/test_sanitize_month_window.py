@@ -124,9 +124,9 @@ def test_clean_timestamps_empty_or_invalid_ids(tmp_path, input_csv):
         str(tmp_path / "recent"),
     )
 
-    assert outputs == (b"timestamp\n",) * 3
-    for name in ("clean", "utc", "recent"):
-        assert (tmp_path / f"{name}.csv").read_bytes() == b"timestamp\n"
+    for name, output in zip(("clean", "utc", "recent"), outputs, strict=True):
+        assert output.splitlines() == [b"timestamp"]
+        assert (tmp_path / f"{name}.csv").read_bytes() == output
 
 
 def test_timestamp_files_order_backfilled_posts_by_instant_across_dst(monkeypatch, tmp_path):

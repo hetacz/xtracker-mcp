@@ -3,7 +3,7 @@ import re
 from typing import Any, Callable
 
 from starlette.requests import Request
-from starlette.responses import Response, StreamingResponse
+from starlette.responses import StreamingResponse
 
 from src.download_polymarket import (
     get_avg_per_day_pm, get_cc_csv_pm, get_data_range_pm, get_first_tweet_date_pm, get_latest_counts_pm,
@@ -11,8 +11,8 @@ from src.download_polymarket import (
     get_total_tweets_pm, get_tweets_by_15min_pm, get_tweets_by_date_pm, get_tweets_by_hour_pm, get_tweets_by_week_pm,
     get_tweets_by_weekday_pm, get_utc_csv_pm,
 )
-from src.download_tg import DEFAULT_POST_COUNT, fetch_tg_posts_by_15min
 from src.mcp_tools import mcp
+from src.storage import StorageBusy
 
 
 # ---------- HTTP app and routes ----------
@@ -72,19 +72,6 @@ def _parse_utc(request: Request) -> bool:
     return _parse_bool_flag(request, "utc", default=True)
 
 
-def _parse_post_count(request: Request) -> int:
-    raw = request.query_params.get("n")
-    if raw is None:
-        return DEFAULT_POST_COUNT
-    try:
-        count = int(raw)
-    except ValueError:
-        raise ValueError("query parameter 'n' must be an integer")
-    if count < 1:
-        raise ValueError("query parameter 'n' must be at least 1")
-    return count
-
-
 def _parse_lookback(request: Request) -> int | None:
     raw = request.query_params.get("lookback")
     if raw is None:
@@ -92,6 +79,12 @@ def _parse_lookback(request: Request) -> int | None:
     if re.fullmatch(r"[1-9][0-9]*h", raw) is None:
         raise ValueError("lookback must be a positive whole number of hours, e.g. 9999h")
     return int(raw[:-1])
+
+
+def _busy_response(exc: StorageBusy) -> StreamingResponse:
+    return StreamingResponse(
+        (str(exc),), status_code=503, media_type="text/plain", headers={"Retry-After": "1"},
+    )
 
 
 def _make_force_stream_handler(
@@ -109,6 +102,8 @@ def _make_force_stream_handler(
             result = func(force, **options)
             body = result if isinstance(result, (str, bytes)) else str(result)
             return StreamingResponse((body,), media_type=media_type)
+        except StorageBusy as exc:
+            return _busy_response(exc)
         except ValueError as exc:
             return StreamingResponse((f"invalid query: {exc}",), status_code=400, media_type="text/plain")
         except Exception as exc:
@@ -135,6 +130,8 @@ def _week_handler_factory(
                 result = func(anchor, utc_flag, force, lookback_hours=lookback_hours)
             body = result if isinstance(result, (str, bytes)) else str(result)
             return StreamingResponse((body,), media_type="text/csv")
+        except StorageBusy as exc:
+            return _busy_response(exc)
         except ValueError as exc:
             return StreamingResponse((f"invalid query: {exc}",), status_code=400, media_type="text/plain")
         except Exception as exc:
@@ -144,29 +141,6 @@ def _week_handler_factory(
             return StreamingResponse((f"error: {exc}",), status_code=500, media_type="text/plain")
 
     return handler
-
-
-def _tg_fetch_handler(request: Request) -> Response:
-    try:
-        count = _parse_post_count(request)
-        utc_flag = _parse_utc(request)
-        return Response(
-            fetch_tg_posts_by_15min(count, utc_flag),
-            media_type="text/csv",
-        )
-    except ValueError as exc:
-        return Response(
-            f"invalid query: {exc}",
-            status_code=400,
-            media_type="text/plain",
-        )
-    except Exception as exc:
-        logging.getLogger(__name__).exception("Unhandled error in TG fetch handler")
-        return Response(
-            f"error: {exc}",
-            status_code=500,
-            media_type="text/plain",
-        )
 
 
 bump = _make_stream_handler(lambda: "ok!")
@@ -203,9 +177,6 @@ app.add_route("/pm/time_now", now_pm, methods=["GET"])  # ISO string
 app.add_route("/pm/data_span", data_span_pm, methods=["GET"])  # int seconds as text
 app.add_route("/pm/utc_csv", utc_csv_pm, methods=["GET"])  # full timestamp CSV
 app.add_route("/pm/cc_csv", cc_csv_pm, methods=["GET"])  # recent six-month timestamp CSV
-
-# Telegram fallback route
-app.add_route("/tg/fetch", _tg_fetch_handler, methods=["GET"])
 
 
 if __name__ == "__main__":

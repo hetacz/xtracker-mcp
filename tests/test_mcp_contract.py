@@ -10,7 +10,7 @@ from mcp.types import CallToolResult
 from starlette.testclient import TestClient
 
 import main
-from src import download_polymarket as pm, download_tg as tg
+from src import download_polymarket as pm
 
 
 def _call(name, **args):
@@ -39,7 +39,7 @@ def cache(tmp_path, monkeypatch):
 
 def test_discovery():
     tools = {t.name: t for t in asyncio.run(main.mcp.list_tools())}
-    assert len(tools) == 14
+    assert len(tools) == 13
     for name, tool in tools.items():
         assert tool.inputSchema["additionalProperties"] is False
         assert tool.annotations.readOnlyHint == (name == "iso_time_now_pm")
@@ -49,9 +49,7 @@ def test_discovery():
             assert tool.outputSchema["properties"]["result"]["maxItems"] == 200
             assert "next_cursor" in tool.outputSchema["required"]
     anchor = tools["tweets_by_week_grouped_pm"].inputSchema["properties"]["anchor"]
-    n = tools["fetch_latest_non_reply_posts_tg"].inputSchema["properties"]["n"]
     assert (anchor["minimum"], anchor["maximum"], anchor["default"]) == (0, 6, 4)
-    assert (n["minimum"], n["maximum"], n["default"]) == (1, 2000, 1000)
 
 
 @pytest.mark.parametrize(("tool", "args"), [
@@ -59,8 +57,6 @@ def test_discovery():
     ("tweets_by_week_grouped_pm", {"anchor": 7}),
     ("tweets_by_week_grouped_pm", {"anchor": True}),
     ("tweets_by_week_grouped_pm", {"a": 1}),
-    ("fetch_latest_non_reply_posts_tg", {"n": 0}),
-    ("fetch_latest_non_reply_posts_tg", {"n": 2001}),
     ("total_tweet_count_pm", {"force": True}),
     ("iso_time_now_pm", {"utc": "false"}),
     ("utc_csv_bytes_pm", {"limit": 0}),
@@ -72,7 +68,6 @@ def test_bad_arguments_fail_before_fetching(tool, args, monkeypatch):
         pytest.fail("invalid inputs must not cause I/O")
 
     monkeypatch.setattr(pm, "_download_all_pm", unexpected)
-    monkeypatch.setattr(tg, "fetch_tg_posts_by_15min", unexpected)
     assert _failure(tool, **args)["code"] == "invalid_arguments"
 
 
@@ -117,18 +112,17 @@ def test_empty_cache(cache):
     assert _failure("iso_first_tweet_date_pm")["code"] == "no_data"
 
 
-@pytest.mark.parametrize(("tool", "module", "source", "exc", "code"), [
-    ("total_tweet_count_pm", pm, "_download_all_pm", pm.XTrackerFetchError, "upstream_error"),
-    ("fetch_latest_non_reply_posts_tg", tg, "fetch_tg_posts_by_15min", tg.TgFetchError, "upstream_error"),
-    ("total_tweet_count_pm", pm, "_download_all_pm", PermissionError, "storage_error"),
-    ("total_tweet_count_pm", pm, "_download_all_pm", RuntimeError, "internal_error"),
+@pytest.mark.parametrize(("exc", "code"), [
+    (pm.XTrackerFetchError, "upstream_error"),
+    (PermissionError, "storage_error"),
+    (RuntimeError, "internal_error"),
 ])
-def test_source_errors(tool, module, source, exc, code, monkeypatch):
+def test_source_errors(exc, code, monkeypatch):
     def fail(*args, **kwargs):
         raise exc("private file or provider details")
 
-    monkeypatch.setattr(module, source, fail)
-    error = _failure(tool)
+    monkeypatch.setattr(pm, "_download_all_pm", fail)
+    error = _failure("total_tweet_count_pm")
     assert error["code"] == code
     assert error["retryable"] == (code == "upstream_error")
     assert "private" not in error["message"]

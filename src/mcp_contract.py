@@ -13,7 +13,7 @@ from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.download_polymarket import XTrackerFetchError
-from src.download_tg import TgFetchError
+from src.storage import StorageBusy
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,7 @@ class Model(BaseModel):
 
 
 class Snapshot(Model):
-    source: Literal["xtracker", "telegram"]
+    source: Literal["xtracker"]
     timezone: Literal["UTC", "America/New_York"]
     updated_at: Timestamp | None = Field(
         description="Local source file write time, null if unavailable. Coverage can end earlier.",
@@ -175,7 +175,9 @@ class XTrackerMCP(FastMCP):
                 return _error("stale_cursor", "History or filters changed. Restart without a cursor.")
             if isinstance(cause, EmptyHistory):
                 return _error("no_data", "No stored post is available to establish the first timestamp.")
-            if isinstance(cause, (XTrackerFetchError, TgFetchError)):
+            if isinstance(cause, StorageBusy):
+                return _error("storage_busy", str(cause), retryable=True)
+            if isinstance(cause, XTrackerFetchError):
                 return _error("upstream_error", "The source could not be refreshed. Retry later.", retryable=True)
             logger.exception("MCP tool %s failed", name)
             if isinstance(cause, OSError):

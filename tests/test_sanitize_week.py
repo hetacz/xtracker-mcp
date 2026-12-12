@@ -189,4 +189,4 @@ def test_week_without_valid_history_preserves_empty_schema(tmp_path, timestamps)
         _make_csv(timestamps), output_prefix=str(tmp_path / "week"),
     )
 
-    assert result == b"week_start_et,total_count\n"
+    assert result.splitlines() == [b"week_start_et,total_count"]

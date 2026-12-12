@@ -6,6 +6,8 @@ from typing import Optional
 
 import pandas as pd
 
+from src.storage import data_lock
+
 logger = logging.getLogger(__name__)
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -26,6 +28,7 @@ def _snowflake_to_datetime(snowflake_id: int) -> datetime:
     return datetime.fromtimestamp(ts_s, tz=timezone.utc)
 
 
+@data_lock()
 def load_database() -> pd.DataFrame:
     """Load the existing database from CSV.
 
@@ -45,6 +48,7 @@ def load_database() -> pd.DataFrame:
         return pd.DataFrame(columns=['id', 'text'])
 
 
+@data_lock()
 def save_database(df: pd.DataFrame) -> None:
     """Save the database DataFrame to CSV.
 
@@ -59,6 +63,7 @@ def save_database(df: pd.DataFrame) -> None:
         raise
 
 
+@data_lock()
 def append_tweets(new_tweets: list[dict[str, str]]) -> tuple[int, int]:
     """Append new tweets to the database with deduplication.
 

@@ -1,15 +1,19 @@
 # XT endpoint contract audit
 
-**Verified December 12, 2026.** All 16 HTTP routes and 14 MCP tools succeeded
-with valid inputs. The tables use the 06:45–06:46 UTC HTTP audit. A separate
+**Current contract, December 12, 2026.** XT exposes 13 PM routes, the health
+check and the MCP transport. Both MCP transports list 13 tools. The Telegram
+fallback is disabled. `/tg/fetch` returns 404 and `fetch_latest_non_reply_posts_tg`
+is absent from discovery.
+
+The sample values come from the 06:45–06:46 UTC HTTP audit. A separate
 [MCP check](#mcp-over-stdio) verified the updated tools on both transports at 07:26 UTC.
 Independent counts matched in UTC and US Eastern time (ET). The
 [malformed-cache limitation](#malformed-cache-limitation) was reproducible
 with injected values only.
 
 The audit ran the working tree through Starlette’s in-process HTTP client with
-live XTracker and Telegram requests. A forced refresh of a temporary database
-copy added no new IDs. The copy held **37,838 posts** through
+live XTracker and Telegram requests before Telegram was disabled. A forced
+refresh of a temporary database copy added no new IDs. The copy held **37,838 posts** through
 `2026-12-12T05:03:00.791+00:00`. Counts describe stored posts. A zero means
 no matching posts were available locally. Neither a successful refresh nor
 a count establishes complete coverage or eligibility for a particular market.
@@ -23,7 +27,7 @@ Timestamps use ISO 8601 numeric offsets (`+00:00`, `-04:00`, `-05:00`).
 ### Tables
 
 HTTP returns `text/csv`. Counts below describe the complete HTTP responses
-excluding the header. The Telegram sample requested 10 posts. See the
+excluding the header. See the
 [MCP response shapes](#mcp-response-shapes) for typed results and paging.
 
 | GET route | Default CSV header | Rows | MCP tool |
@@ -36,7 +40,6 @@ excluding the header. The Telegram sample requested 10 posts. See the
 | `/pm/15min` | `15m_bucket_start_utc,total_count` | 92,866 | `tweets_by_15min_grouped_pm` |
 | `/pm/utc_csv` | `timestamp` | 37,838 | `utc_csv_bytes_pm` |
 | `/pm/cc_csv` | `timestamp` | 6,587 | `cc_csv_bytes_pm` |
-| `/tg/fetch?n=10` | `15m_bucket_start_utc,total_count` | 16 | `fetch_latest_non_reply_posts_tg` |
 
 With `utc=false`, timestamp columns ending in `_utc` change to `_et`. The
 `timestamp`, `hour` and `day` headers keep their names.
@@ -63,7 +66,7 @@ elapsed seconds advance between calls. Offline comparisons use a fixed clock.
 - `POST /mcp` accepted JSON-RPC with `Accept: application/json, text/event-stream`.
   Initialization negotiated protocol `2025-06-18`. The client reused the
   `Mcp-Session-Id` header, sent the initialized notification, listed tools and called all
-  14 tools. Results included text and a typed `structuredContent.result`.
+  13 PM tools. Results included text and a typed `structuredContent.result`.
 - `GET /mcp` without accepting `text/event-stream` returned HTTP 406 with a
   JSON-RPC error. The MCP transport retains its own response formats.
 - All 12 retired unprefixed XTracker routes returned HTTP 404 without redirects.
@@ -107,7 +110,7 @@ and file-write hints. Streamable HTTP exposes the same contracts.
 
 ### MCP response shapes
 
-**Migration for CSV clients.** All 14 tool names are unchanged. Nine table
+**Migration for CSV clients.** The 13 PM tools retain their names. Eight table
 tools now return typed JSON arrays in `result.structuredContent.result`.
 Refresh the tool catalog and remove CSV parsing from MCP callers. HTTP
 data routes still provide full CSV exports. The two `*_csv_bytes_pm` names
@@ -115,10 +118,10 @@ remain for compatibility.
 
 Check the JSON-RPC reply's `result.isError` first. The table describes the
 inner `result` field of the success object. All tools except the server clock
-also report `source` (`xtracker` or `telegram`), `timezone` (`UTC` or
+also report `source` (`xtracker`), `timezone` (`UTC` or
 `America/New_York`) and `updated_at`. That timestamp records the local
 source file's modification time or null when unavailable. The cache can be
-newer than the last observed post. Neither source guarantees complete coverage.
+newer than the last observed post. Coverage can be incomplete.
 
 | MCP tool | Inner result | Paged |
 |---|---|---|
@@ -126,7 +129,7 @@ newer than the last observed post. Neither source guarantees complete coverage.
 | `tweets_by_weekday_grouped_pm` | Seven objects with `day` (Monday–Sunday), `total_count`, `avg`, `normalized` | No |
 | `latest_counts_pm` | Two objects with `weekday`, `window_start`, `total_count`. The two windows overlap. | No |
 | `tweets_by_date_grouped_pm`, `tweets_by_week_grouped_pm` | Objects with `bucket_start` and `total_count` | Yes |
-| `tweets_by_15min_grouped_pm`, `fetch_latest_non_reply_posts_tg` | Objects with `bucket_start` and `total_count` | Yes |
+| `tweets_by_15min_grouped_pm` | Objects with `bucket_start` and `total_count` | Yes |
 | `utc_csv_bytes_pm`, `cc_csv_bytes_pm` | Timestamp strings at millisecond precision, one per post | Yes |
 | `total_tweet_count_pm`, `data_timespan_pm` | Integer post count or elapsed seconds | No |
 | `avg_tweets_per_day_pm` | Number of posts per inclusive calendar day | No |
@@ -134,7 +137,7 @@ newer than the last observed post. Neither source guarantees complete coverage.
 
 The numeric columns match the HTTP definitions below. MCP field names stay
 the same in either timezone. Use JSON booleans for `utc` and integers for
-`anchor` (0–6), `n` (1–2,000) and `limit` (1–200). Extra keys are rejected.
+`anchor` (0–6) and `limit` (1–200). Extra keys are rejected.
 MCP has no `force` or `lookback` arguments.
 
 ### MCP paging and freshness
@@ -143,13 +146,12 @@ MCP has no `force` or `lookback` arguments.
   for older rows. Omit `cursor` to get the newest page. Each page is sorted
   oldest first, with 96 rows by default. Prepend each earlier page when
   reassembling a chronological series. Stop when `next_cursor` is null.
-- Pass the returned token unchanged as `cursor` with the same tool, timezone,
-  anchor and Telegram post count. You may change `limit`. The token checks
+- Pass the returned token unchanged as `cursor` with the same tool, timezone
+  and anchor. You may change `limit`. The token checks
   the remaining older rows. Newer posts can arrive without shifting the
   page boundary. Duplicate timestamps are preserved across pages.
 - Paging bounds the reply. Each call still processes the complete series
-  and can write files. PM uses its five-minute cache. Telegram fetches on
-  every call, so its rolling sample can invalidate a cursor.
+  and can write files. PM uses its five-minute cache.
 - In the 07:26 UTC check, the default 15-minute response returned 96 of
   92,868 buckets in **15,661 bytes** over stdio. The previous all-history
   response used 5,386,650 bytes. The next page ended exactly one quarter
@@ -170,13 +172,14 @@ payload on both transports.
 | `invalid_arguments` | Correct the input using `tools/list`. Schema validation runs before fetching. |
 | `stale_cursor` | Restart the query without the cursor. The filters or older rows changed. |
 | `no_data` | No first post is available to calculate the first date or elapsed time. |
-| `upstream_error` | Retry later. This is the only code that sets `retryable` to true. |
+| `upstream_error` | Retry the source refresh later. Sets `retryable` to true. |
+| `storage_busy` | Another data operation held the lock for the entire wait. Retry later. Sets `retryable` to true. |
 | `data_error` | Check the cache and refresh invalid data. |
 | `storage_error` | Check local file access and available storage. |
 | `internal_error` | Inspect server logs. |
 
-The 07:26 UTC check called all 14 tools on both transports with an isolated
-copy of the earlier PM cache and a live Telegram sample of 10 posts.
+Before Telegram was disabled, the 07:26 UTC check called all 13 PM tools and
+the temporary fallback on both transports using an isolated copy of the PM cache.
 Both catalogs matched, all success objects validated against their schemas,
 and both sessions recovered after invalid arguments and injected corrupt
 timestamps. The server closed cleanly on stdin EOF.
@@ -185,9 +188,8 @@ timestamps. The server closed cleanly on stdin EOF.
 
 | HTTP parameter | Applies to | Contract |
 |---|---|---|
-| `utc` | All data routes above except `/pm/total` and `/pm/data_span` | Defaults to true. The same 12 MCP tools accept a Boolean `utc`. |
+| `utc` | All data routes above except `/pm/total` and `/pm/data_span` | Defaults to true. The same 11 MCP tools accept a Boolean `utc`. |
 | `a` | `/pm/week` | Anchor weekday from 0 (Monday) to 6 (Sunday). Defaults to 4 (Friday). MCP uses `anchor`. |
-| `n` | `/tg/fetch` | From 1 to 2,000 unique linked posts before filtering. Defaults to 1,000. MCP also uses `n`. |
 | `force` | All PM data routes except `/pm/time_now` | Defaults to false. True bypasses the five-minute cache. HTTP only. |
 | `lookback` | Same as `force` | A positive whole number of hours such as `48h`. Forces a refresh starting that far before the newest stored post, or before now for an empty database. HTTP only. |
 
@@ -198,10 +200,15 @@ stored post by one hour.
 
 Invalid values for supported parameters returned **400** with `text/plain`
 and an `invalid query:` prefix. Examples included `a=7`, `force=nope`,
-`lookback=2d`, `utc=bad` and `n=2001`. Unsupported parameters can be ignored.
+`lookback=2d` and `utc=bad`. Unsupported parameters can be ignored.
 For example, `/pm/time_now?force=oops&lookback=0` returned 200. A POST to
 `/pm/hour` returned **405**. Offline transport-error tests verified that a
 failed XTracker refresh returns **500** with a plain-text error.
+
+HTTP and MCP data calls share a [lock](../README.md#shared-data-lock)
+through the last CSV write. After 30 seconds of waiting, HTTP returns **503**
+with `Retry-After: 1` and MCP returns a retryable `storage_busy` error.
+The health check, clock and tool discovery do not require the lock.
 
 ## How to interpret the results
 
@@ -292,32 +299,6 @@ ended with `2026-12-12T01:45:00-05:00,0`.
 2024-04-18T22:45:00+00:00,1
 ```
 
-**Telegram fallback.** `/tg/fetch?n=10` collected 10 distinct X posts linked
-by `@elonalert`. It excluded four replies to other users and counted six posts
-across 16 intervals. Both timezone variants matched the included X post IDs.
-The first interval can be partial.
-See the [Telegram filtering rules](TELEGRAM_FALLBACK.md).
-
-```csv
-15m_bucket_start_utc,total_count
-2026-12-12T03:00:00+00:00,3
-2026-12-12T03:15:00+00:00,0
-2026-12-12T03:30:00+00:00,0
-2026-12-12T03:45:00+00:00,0
-2026-12-12T04:00:00+00:00,2
-2026-12-12T04:15:00+00:00,0
-2026-12-12T04:30:00+00:00,0
-2026-12-12T04:45:00+00:00,0
-2026-12-12T05:00:00+00:00,1
-2026-12-12T05:15:00+00:00,0
-2026-12-12T05:30:00+00:00,0
-2026-12-12T05:45:00+00:00,0
-2026-12-12T06:00:00+00:00,0
-2026-12-12T06:15:00+00:00,0
-2026-12-12T06:30:00+00:00,0
-2026-12-12T06:45:00+00:00,0
-```
-
 ### Individual timestamps
 
 `/pm/utc_csv` returns the full history. `/pm/cc_csv` returns the trailing six
@@ -359,7 +340,6 @@ refresh path and each route’s own exports.
 | `/pm/15min` | 8 | 13 | Full, recent, last Tuesday and last Friday series, each in ET and UTC |
 | `/pm/total`, `/pm/avg_per_day`, `/pm/first_tweet_date`, `/pm/data_span`, `/pm/utc_csv`, `/pm/cc_csv` | 0 | 13 | Shared refresh files only |
 | `/pm/time_now`, `/` | 0 | — | No refresh |
-| `/tg/fetch` | — | 3 | Raw audit CSV and both 15-minute timezone variants under `downloads/15m/tg/` on each call |
 
 A PM cache hit requires all five files in `downloads/polymarket_main/` to be
 less than five minutes old. A normal refresh writes raw, preprocessed, clean,
@@ -371,8 +351,7 @@ an additional write to `historic/elonmusk_db.csv`.
 UTC summary filenames end in `_utc.csv` under `downloads/output/`. Eastern
 summaries retain the unsuffixed names. Older unordered timestamp caches are
 sorted in memory on read. Refreshes persist sorted timestamp files. MCP tools
-use the same data pipeline. Keep writers serialized as described in the
-[README](../README.md#file-locking-requirement).
+use the same data pipeline and lock.
 
 ## Verification and remaining risk
 
@@ -384,9 +363,28 @@ in the real data examined.**
 
 The six findings from the earlier audit are resolved for valid data. The tests check
 the HTTP media types, timestamp ordering, UTC selection, calendar averages,
-MCP descriptions and numeric offsets. The offline suite passed 206 tests, with
-five live checks deselected. Coverage includes input bounds, HTTP and MCP
-parity, schema validation, page continuity, malformed input, and error recovery.
+MCP descriptions and numeric offsets. Windows and WSL each passed **203 offline
+tests** with five live checks excluded. Coverage includes input bounds, HTTP and MCP
+parity, schema validation, page continuity, malformed input, concurrent writers,
+lock timeouts and error recovery. A separate check on the mounted checkout
+confirmed that a lock held by Windows excluded WSL and vice versa.
+
+### Backfilled timestamps and precision
+
+A later offline check used a copy of the 37,846-post database. The old full
+timestamp cache matched database insertion order. Its final post was at
+`2026-12-12T07:28:51.604+00:00`, while the newest post was at
+`2026-12-12T07:58:55.903+00:00`. Appending older posts can produce this
+order. Row order alone cannot identify who wrote them.
+
+With network fetching disabled, a refresh of the copy produced 37,846 full
+and 6,593 recent timestamps. All rows matched the sorted instants derived
+from post IDs. HTTP and MCP agreed on the newest page in both timezones.
+The database copy remained byte-for-byte unchanged.
+
+Five posts fell exactly on a second. The raw `created_at` column omitted
+fractional digits for those posts. The generated timestamp caches used
+three fractional digits throughout, including `.000` for whole seconds.
 
 ### Malformed-cache limitation
 

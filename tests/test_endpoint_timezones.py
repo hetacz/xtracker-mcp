@@ -11,7 +11,7 @@ import pytest
 from starlette.testclient import TestClient
 
 import main
-from src import download_polymarket as pm, download_tg, mcp_tools, sanitize
+from src import download_polymarket as pm, mcp_tools, sanitize
 
 
 ROUTES = {
@@ -26,7 +26,6 @@ ROUTES = {
     "/pm/time_now": "iso_time_now_pm",
     "/pm/utc_csv": "utc_csv_bytes_pm",
     "/pm/cc_csv": "cc_csv_bytes_pm",
-    "/tg/fetch": "fetch_latest_non_reply_posts_tg",
 }
 
 
@@ -67,9 +66,6 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(sanitize.pd, "Timestamp", FrozenTimestamp)
     for name in ("DOWNLOAD_OUTPUT_DIR", "DOWNLOAD_DIR_15_ET", "DOWNLOAD_DIR_15_UTC"):
         monkeypatch.setattr(sanitize, name, str(tmp_path / name))
-    monkeypatch.setattr(download_tg, "fetch_latest_non_reply_posts", lambda n: list(enumerate(times)))
-    monkeypatch.setattr(download_tg, "TG_OUTPUT_PREFIX", str(tmp_path / "tg"))
-    monkeypatch.setattr(download_tg, "TG_OUTPUT_PREFIX_UTC", str(tmp_path / "tg_utc"))
     return TestClient(main.app)
 
 
@@ -88,7 +84,7 @@ def _check_mcp_table(path, tool, expected, utc):
     arguments = {} if utc else {"utc": False}
     page = _mcp_data(tool, **arguments)
     assert page["timezone"] == ("UTC" if utc else "America/New_York")
-    assert page["source"] == ("telegram" if path == "/tg/fetch" else "xtracker")
+    assert page["source"] == "xtracker"
     rows = page["result"]
     while page.get("next_cursor"):
         page = _mcp_data(tool, cursor=page["next_cursor"], **arguments)
@@ -157,7 +153,7 @@ def test_timezone_switch_and_mcp_parity(client, path, tool):
             prefix = "Friday," if path == "/pm/latest" else ""
             assert utc.text.splitlines()[-1] == f"{prefix}2026-10-30T16:00:00+00:00,4"
             assert et.text.splitlines()[-1] == f"{prefix}2026-10-30T12:00:00-04:00,4"
-        elif path in ("/pm/15min", "/tg/fetch"):
+        elif path == "/pm/15min":
             assert utc.text.startswith("15m_bucket_start_utc,total_count")
             assert et.text.startswith("15m_bucket_start_et,total_count")
             for offset in ("-04:00", "-05:00"):
@@ -197,7 +193,7 @@ def test_http_media_types(client, path):
     assert response.headers["content-type"] == f"{expected}; charset=utf-8"
 
 
-@pytest.mark.parametrize("path", ["/pm/hour?utc=x", "/pm/week?a=7", "/pm/time_now?utc=bad", "/tg/fetch?n=0"])
+@pytest.mark.parametrize("path", ["/pm/hour?utc=x", "/pm/week?a=7", "/pm/time_now?utc=bad"])
 def test_invalid_queries_return_plain_text(client, path):
     response = client.get(path)
     assert response.status_code == 400

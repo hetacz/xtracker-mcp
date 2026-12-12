@@ -1,4 +1,4 @@
-"""Focused tests for the public Telegram fallback endpoint."""
+"""Focused tests for the standalone Telegram fallback pipeline."""
 
 from __future__ import annotations
 
@@ -8,9 +8,7 @@ from datetime import datetime, timezone
 
 import pandas as pd
 import pytest
-from starlette.requests import Request
 
-import main
 from src import download_tg
 from src.sanitize import process_by_15min_pair
 
@@ -210,55 +208,3 @@ def test_fetch_tg_posts_writes_named_pair_and_returns_requested_timezone(
     assert result.startswith("15m_bucket_start_utc,total_count")
     assert et_prefix.with_suffix(".csv").exists()
     assert utc_prefix.with_suffix(".csv").exists()
-
-
-def test_tg_http_route_defaults_to_utc_and_selects_et(monkeypatch) -> None:
-    calls: list[tuple[int, bool]] = []
-
-    def fake_fetch(n: int, utc: bool) -> str:
-        calls.append((n, utc))
-        return "15m_bucket_start_utc,total_count\n" if utc else "15m_bucket_start_et,total_count\n"
-
-    monkeypatch.setattr(main, "fetch_tg_posts_by_15min", fake_fetch)
-
-    def call_handler(query: bytes) -> tuple[int, str]:
-        request = Request(
-            {
-                "type": "http",
-                "method": "GET",
-                "path": "/tg/fetch",
-                "query_string": query,
-                "headers": [],
-            },
-        )
-        response = main._tg_fetch_handler(request)
-        return response.status_code, response.body.decode()
-
-    default_status, default_body = call_handler(b"")
-    et_status, et_body = call_handler(b"n=25&utc=false")
-    invalid_status, _ = call_handler(b"n=0")
-
-    assert any(route.path == "/tg/fetch" for route in main.app.routes)
-    assert default_status == 200
-    assert default_body.startswith("15m_bucket_start_utc")
-    assert et_status == 200
-    assert et_body.startswith("15m_bucket_start_et")
-    assert invalid_status == 400
-    assert calls == [(1_000, True), (25, False)]
-
-
-def test_tg_http_route_rejects_post_count_above_limit() -> None:
-    request = Request(
-        {
-            "type": "http",
-            "method": "GET",
-            "path": "/tg/fetch",
-            "query_string": b"n=2001",
-            "headers": [],
-        },
-    )
-
-    response = main._tg_fetch_handler(request)
-
-    assert response.status_code == 400
-    assert response.body.decode() == "invalid query: n must be at most 2000"

@@ -2,9 +2,13 @@
 
 Updated December 12, 2026
 
-## Contract
+**Disabled.** The server no longer registers the HTTP route or MCP tool.
+The implementation remains in `src/download_tg.py`. The details below
+describe the fallback when it was enabled.
 
-The Telegram fallback has two interfaces.
+## Previous contract
+
+The Telegram fallback had two interfaces.
 
 - HTTP returns the full CSV with `GET /tg/fetch?n=1000&utc=true`.
 - MCP returns typed rows with `fetch_latest_non_reply_posts_tg(n=1000, utc=true, limit=96, cursor=null)`.
